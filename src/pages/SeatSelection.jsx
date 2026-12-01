@@ -1,0 +1,397 @@
+import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useParams, useNavigate, Link } from 'react-router-dom';
+import { ArrowLeft, Armchair } from 'lucide-react';
+import api from '../api/axios';
+import { useAuth } from '../context/AuthContext';
+import AuthModal from '../components/AuthModal';
+
+const TIER_ORDER = ['RECLINER', 'PREMIUM', 'REGULAR'];
+
+const normalizeSeats = (payload) => {
+  const rawList = Array.isArray(payload)
+    ? payload
+    : payload.seats || payload.showtime_seats || [];
+
+  return rawList.map((item) => {
+    const seatInfo = item.seat || item;
+    const showtimeSeatId = item.showtime_seat_id || item.id;
+    const seatId = item.seat_id || seatInfo.id || showtimeSeatId;
+    const status = String(item.status || 'AVAILABLE').toUpperCase();
+    const seatType = String(seatInfo.seat_type || item.seat_type || 'REGULAR').toUpperCase();
+    const unitPrice = Number(
+      item.price ?? seatInfo.price ?? payload.showtime?.price ?? 250
+    );
+
+    return {
+      seatId,
+      showtimeSeatId,
+      rowLabel: seatInfo.row_label || item.row_label || 'A',
+      seatNumber: Number(seatInfo.seat_number || item.seat_number || 1),
+      seatType,
+      status,
+      price: unitPrice,
+    };
+  });
+};
+
+export default function SeatSelection() {
+  const { id } = useParams(); // showtime_id
+  const navigate = useNavigate();
+  const { user } = useAuth();
+
+  const [showtime, setShowtime] = useState(null);
+  const [seats, setSeats] = useState([]);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [locking, setLocking] = useState(false);
+  const [error, setError] = useState('');
+  const [authOpen, setAuthOpen] = useState(false);
+
+  const fetchSeats = useCallback(
+    (silent = false) => {
+      if (!silent) {
+        setLoading(true);
+        setError('');
+      }
+
+      api
+        .get(`/showtimes/${id}/seats`)
+        .then((res) => {
+          const payload = res.data || {};
+          if (payload.showtime) {
+            setShowtime(payload.showtime);
+          }
+
+          const normalized = normalizeSeats(payload);
+          setSeats(normalized);
+
+          // Automatically deselect any seat that became locked or booked while viewing
+          const availableSet = new Set(
+            normalized
+              .filter((s) => s.status === 'AVAILABLE')
+              .map((s) => s.showtimeSeatId)
+          );
+          setSelectedIds((prev) => prev.filter((sid) => availableSet.has(sid)));
+        })
+        .catch((err) => {
+          if (!silent) {
+            setError(err.response?.data?.error || 'Failed to load seat map');
+          }
+        })
+        .finally(() => {
+          if (!silent) {
+            setLoading(false);
+          }
+        });
+    },
+    [id]
+  );
+
+  useEffect(() => {
+    fetchSeats(false);
+  }, [fetchSeats]);
+
+  // Poll seat map every 5 seconds so expired Redis locks turn green automatically
+  useEffect(() => {
+    if (!id) return;
+    const interval = setInterval(() => {
+      fetchSeats(true);
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [id, fetchSeats]);
+
+  // Group seats by tier -> row_label -> sorted seat_number
+  const groupedByTier = useMemo(() => {
+    const tierMap = {};
+
+    seats.forEach((seat) => {
+      const tier = seat.seatType || 'REGULAR';
+      if (!tierMap[tier]) {
+        tierMap[tier] = {
+          tier,
+          price: seat.price,
+          rows: {},
+        };
+      }
+      if (!tierMap[tier].rows[seat.rowLabel]) {
+        tierMap[tier].rows[seat.rowLabel] = [];
+      }
+      tierMap[tier].rows[seat.rowLabel].push(seat);
+    });
+
+    const orderedTiers = Object.keys(tierMap).sort((a, b) => {
+      const idxA = TIER_ORDER.indexOf(a);
+      const idxB = TIER_ORDER.indexOf(b);
+      if (idxA === -1 && idxB === -1) return a.localeCompare(b);
+      if (idxA === -1) return 1;
+      if (idxB === -1) return -1;
+      return idxA - idxB;
+    });
+
+    return orderedTiers.map((tierKey) => {
+      const group = tierMap[tierKey];
+      const sortedRows = Object.keys(group.rows)
+        .sort()
+        .map((rowLabel) => ({
+          rowLabel,
+          seats: group.rows[rowLabel].sort((a, b) => a.seatNumber - b.seatNumber),
+        }));
+
+      return {
+        tier: tierKey,
+        price: group.price,
+        rows: sortedRows,
+      };
+    });
+  }, [seats]);
+
+  const isShowtimePassed = useMemo(() => {
+    if (!showtime?.start_time) return false;
+    return new Date(showtime.start_time).getTime() <= Date.now();
+  }, [showtime?.start_time]);
+
+  const toggleSeat = (seat) => {
+    if (isShowtimePassed || seat.status !== 'AVAILABLE') return;
+    setError('');
+    setSelectedIds((prev) =>
+      prev.includes(seat.showtimeSeatId)
+        ? prev.filter((sid) => sid !== seat.showtimeSeatId)
+        : prev.length >= 10
+        ? prev
+        : [...prev, seat.showtimeSeatId]
+    );
+  };
+
+  const selectedSeats = useMemo(
+    () => seats.filter((s) => selectedIds.includes(s.showtimeSeatId)),
+    [seats, selectedIds]
+  );
+
+  const totalAmount = useMemo(
+    () => selectedSeats.reduce((sum, s) => sum + Number(s.price || 0), 0),
+    [selectedSeats]
+  );
+
+  const handleProceed = async () => {
+    if (isShowtimePassed || selectedIds.length === 0) return;
+
+    if (!user) {
+      setAuthOpen(true);
+      return;
+    }
+
+    setLocking(true);
+    setError('');
+
+    try {
+      const res = await api.post('/bookings/lock', {
+        showtime_id: id,
+        showtime_seat_ids: selectedIds,
+      });
+
+      const data = res.data || {};
+      const bookingObj = data.booking || data;
+      const bookingId = bookingObj.id || data.booking_id;
+
+      navigate(`/checkout/${bookingId}`, {
+        state: {
+          booking: bookingObj,
+          showtime,
+          showtimeId: id,
+          selectedSeats,
+          totalAmount: bookingObj.total_amount ?? totalAmount,
+          lockedUntil: data.locked_until || bookingObj.locked_until,
+        },
+      });
+    } catch (err) {
+      if (err.response?.status === 409) {
+        setError(
+          err.response?.data?.error ||
+            'One or more selected seats were just locked by another user. Refreshing availability...'
+        );
+        setSelectedIds([]);
+        fetchSeats(false);
+      } else {
+        setError(err.response?.data?.error || 'Could not lock selected seats. Please try again.');
+      }
+    } finally {
+      setLocking(false);
+    }
+  };
+
+  const showDateTime = showtime?.start_time
+    ? new Date(showtime.start_time).toLocaleString([], {
+        weekday: 'short',
+        day: 'numeric',
+        month: 'short',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '';
+
+  return (
+    <div className="container">
+      {/* Top Showtime Bar */}
+      <div className="seat-page-header">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
+          <button
+            type="button"
+            className="btn btn-outline btn-sm"
+            onClick={() => navigate(-1)}
+          >
+            <ArrowLeft size={16} /> Back
+          </button>
+
+          <div>
+            <h1 style={{ fontSize: '1.25rem', fontWeight: 800 }}>
+              {showtime?.movie_title || 'Select Your Seats'}
+            </h1>
+            <p style={{ fontSize: '0.82rem', color: '#6b7280' }}>
+              {[
+                showtime?.theater_name,
+                showtime?.screen_name,
+                showDateTime,
+                showtime?.format,
+                showtime?.language,
+              ]
+                .filter(Boolean)
+                .join(' • ')}
+            </p>
+          </div>
+        </div>
+
+        <div style={{ fontSize: '0.82rem', color: '#6b7280', fontWeight: 500 }}>
+          {selectedIds.length} / 10 seats selected
+        </div>
+      </div>
+
+      {isShowtimePassed && (
+        <div className="error-banner">
+          This showtime has already started and is no longer available for booking.
+        </div>
+      )}
+
+      {error && <div className="error-banner">{error}</div>}
+
+      {/* Seat Legend */}
+      <div className="seat-legend">
+        <div className="legend-item">
+          <span className="legend-box available" />
+          <span>Available</span>
+        </div>
+        <div className="legend-item">
+          <span className="legend-box selected" />
+          <span>Selected</span>
+        </div>
+        <div className="legend-item">
+          <span className="legend-box occupied" />
+          <span>Booked / Locked</span>
+        </div>
+      </div>
+
+      {loading ? (
+        <p style={{ textAlign: 'center', color: '#6b7280', padding: '2rem' }}>
+          Loading seat layout...
+        </p>
+      ) : seats.length === 0 ? (
+        <div style={{ textAlign: 'center', padding: '3rem 1rem', border: '1px solid #e5e7eb', borderRadius: '12px' }}>
+          <Armchair size={36} color="#e93578" style={{ marginBottom: '0.5rem' }} />
+          <h3>No seats configured for this screen</h3>
+          <p style={{ color: '#6b7280', fontSize: '0.88rem', marginTop: '0.3rem' }}>
+            Generate seats for this screen in the Admin panel to enable booking.
+          </p>
+          <Link to="/" className="btn btn-outline btn-sm" style={{ marginTop: '1rem' }}>
+            Back to Home
+          </Link>
+        </div>
+      ) : (
+        <>
+          {/* Curved Screen Indicator */}
+          <div className="screen-container">
+            <div className="screen-curve" />
+            <div className="screen-label">All eyes this way please</div>
+          </div>
+
+          {/* Seat Rows Grouped by Tier */}
+          <div className="seat-map-wrapper">
+            {groupedByTier.map((tierGroup) => (
+              <div key={tierGroup.tier} className="seat-tier-block">
+                <div className="seat-tier-title">
+                  <span>{tierGroup.tier}</span>
+                  <span>₹{Number(tierGroup.price).toFixed(0)}</span>
+                </div>
+
+                {tierGroup.rows.map((row) => (
+                  <div key={row.rowLabel} className="seat-row">
+                    <span className="row-label">{row.rowLabel}</span>
+                    <div className="seat-row-slots">
+                      {row.seats.map((seat) => {
+                        const isSelected = selectedIds.includes(seat.showtimeSeatId);
+                        const isAvailable = seat.status === 'AVAILABLE';
+                        const stateClass = isSelected
+                          ? 'selected'
+                          : isAvailable
+                          ? 'available'
+                          : 'occupied';
+
+                        return (
+                          <button
+                            key={seat.showtimeSeatId}
+                            type="button"
+                            disabled={!isAvailable || isShowtimePassed}
+                            onClick={() => toggleSeat(seat)}
+                            className={`seat-btn ${stateClass} ${
+                              seat.seatType === 'RECLINER' ? 'recliner' : ''
+                            }`}
+                            title={`${seat.rowLabel}${seat.seatNumber} • ${seat.seatType} • ₹${seat.price}`}
+                          >
+                            {seat.seatNumber}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* Sticky Bottom Summary Bar */}
+      {selectedIds.length > 0 && !isShowtimePassed && (
+        <div className="booking-bottom-bar">
+          <div className="booking-bottom-inner">
+            <div>
+              <div style={{ fontSize: '0.78rem', color: '#6b7280' }}>
+                Selected Seats ({selectedSeats.length}):{' '}
+                <strong style={{ color: '#111827' }}>
+                  {selectedSeats.map((s) => `${s.rowLabel}${s.seatNumber}`).join(', ')}
+                </strong>
+              </div>
+              <div style={{ fontSize: '1.2rem', fontWeight: 800, color: '#111827' }}>
+                ₹{totalAmount.toFixed(2)}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-pink"
+              style={{ padding: '0.7rem 2rem' }}
+              disabled={locking}
+              onClick={handleProceed}
+            >
+              {locking
+                ? 'Locking Seats...'
+                : user
+                ? `Grab ${selectedSeats.length} Seat${selectedSeats.length > 1 ? 's' : ''}`
+                : 'Sign In to Grab Seats'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} />
+    </div>
+  );
+}
