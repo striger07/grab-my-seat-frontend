@@ -1,3 +1,13 @@
+// SeatSelection.jsx is the interactive theater map that connects directly 
+// to your Redis concurrency engine—it renders real-time seat availability, 
+// polls for live lock updates every 5 seconds, enforces an auth gate,
+//  and locks seats before handing the user off to checkout
+//SeatSelection.jsx displays the theater layout from GET /showtimes/:id/seats 
+// and quietly refreshes it every 5 seconds so Redis lock changes show up live.
+//  When the user clicks Grab Seats, it ensures they're logged in,
+//  calls POST /bookings/lock to reserve the seats in Redis,
+//  handles 409 conflicts if someone else grabbed a seat first,
+//  and passes the booking details over to the checkout page.
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { ArrowLeft, Armchair } from 'lucide-react';
@@ -5,8 +15,9 @@ import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import AuthModal from '../components/AuthModal';
 
-const TIER_ORDER = ['RECLINER', 'PREMIUM', 'REGULAR'];
-
+// our app has three kind of seats namely RECLINER, PREMIUM, and REGULAR.
+const TIER_ORDER = ['RECLINER', 'PRIME', 'PREMIUM', 'REGULAR'];
+// normalizeSeats takes the raw API response and returns a consistent array of seat objects
 const normalizeSeats = (payload) => {
   const rawList = Array.isArray(payload)
     ? payload
@@ -33,7 +44,7 @@ const normalizeSeats = (payload) => {
     };
   });
 };
-
+//seatselection is the main component that renders the seat map and handles user interactions
 export default function SeatSelection() {
   const { id } = useParams(); // showtime_id
   const navigate = useNavigate();
@@ -46,7 +57,7 @@ export default function SeatSelection() {
   const [locking, setLocking] = useState(false);
   const [error, setError] = useState('');
   const [authOpen, setAuthOpen] = useState(false);
-
+  //fetchseats loads the showtime details and normalizes the seat list
   const fetchSeats = useCallback(
     (silent = false) => {
       if (!silent) {
@@ -94,6 +105,9 @@ export default function SeatSelection() {
   // Poll seat map every 5 seconds so expired Redis locks turn green automatically
   useEffect(() => {
     if (!id) return;
+    //Behind the scenes, a timer quietly calls GET /showtimes/:id/seats 
+    // every 5 seconds without showing a loading spinner.
+    //so that the user sees real-time seat availability without having to refresh the page.
     const interval = setInterval(() => {
       fetchSeats(true);
     }, 5000);
@@ -131,7 +145,7 @@ export default function SeatSelection() {
     return orderedTiers.map((tierKey) => {
       const group = tierMap[tierKey];
       const sortedRows = Object.keys(group.rows)
-        .sort()
+        .sort((a, b) => b.localeCompare(a))
         .map((rowLabel) => ({
           rowLabel,
           seats: group.rows[rowLabel].sort((a, b) => a.seatNumber - b.seatNumber),
@@ -306,12 +320,6 @@ export default function SeatSelection() {
         </div>
       ) : (
         <>
-          {/* Curved Screen Indicator */}
-          <div className="screen-container">
-            <div className="screen-curve" />
-            <div className="screen-label">All eyes this way please</div>
-          </div>
-
           {/* Seat Rows Grouped by Tier */}
           <div className="seat-map-wrapper">
             {groupedByTier.map((tierGroup) => (
@@ -354,6 +362,12 @@ export default function SeatSelection() {
                 ))}
               </div>
             ))}
+          </div>
+
+          {/* Curved Screen Indicator */}
+          <div className="screen-container" style={{ marginTop: '2.5rem', marginBottom: '2rem' }}>
+            <div className="screen-curve" />
+            <div className="screen-label">All eyes this way please</div>
           </div>
         </>
       )}

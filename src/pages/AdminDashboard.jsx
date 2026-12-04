@@ -5,92 +5,115 @@ import {
   Building2,
   CalendarClock,
   Plus,
+  MoreVertical,
+  Pencil,
   Trash2,
+  Archive,
+  MapPin,
   Monitor,
   CheckCircle2,
   AlertCircle,
+  X,
+  Image as ImageIcon,
 } from 'lucide-react';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
+import { useCity } from '../context/CityContext';
 
 const normalizeId = (val) => (/^\d+$/.test(String(val)) ? Number(val) : val);
 
-const getTodayMinDateTime = () => {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}T00:00`;
-};
+const getTodayDate = () => new Date().toISOString().slice(0, 10);
+
+const LANGUAGE_OPTIONS = ['Hindi', 'English', 'Tamil', 'Telugu', 'Spanish', 'German', 'French'];
+const GENRE_OPTIONS = ['Action', 'Drama', 'Thriller', 'Sci-Fi', 'Comedy', 'Romance', 'Adventure'];
 
 export default function AdminDashboard() {
   const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState('movies'); // 'movies' | 'venues' | 'showtimes'
+  const { refreshCities } = useCity();
+  const [activeTab, setActiveTab] = useState('movies'); // 'movies' | 'theaters' | 'showtimes'
+  const [subView, setSubView] = useState('list'); // 'list' | 'form' | 'screens'
 
+  // Core catalog data
   const [movies, setMovies] = useState([]);
   const [cities, setCities] = useState([]);
   const [theaters, setTheaters] = useState([]);
+  const [allShowtimes, setAllShowtimes] = useState([]);
   const [screens, setScreens] = useState([]);
-  const [movieShowtimes, setMovieShowtimes] = useState([]);
 
+  // UI controls
   const [loading, setLoading] = useState(false);
-  const [banner, setBanner] = useState({ type: '', text: '' });
-  const [movieToDelete, setMovieToDelete] = useState(null);
-  const [deletingMovie, setDeletingMovie] = useState(false);
-  const [showtimeToDelete, setShowtimeToDelete] = useState(null);
-  const [deletingShowtime, setDeletingShowtime] = useState(false);
+  const [openMenuId, setOpenMenuId] = useState(null);
+  const [snackbar, setSnackbar] = useState({ type: '', text: '' });
+  const [confirmModal, setConfirmModal] = useState(null);
+  // confirmModal shape: { mode: 'delete' | 'archive', entity: 'movie' | 'theater' | 'showtime', item }
+  const [processingConfirm, setProcessingConfirm] = useState(false);
 
-  // Movie Form State
+  // City inline/modal creator state (kept intact!)
+  const [showCityModal, setShowCityModal] = useState(false);
+  const [cityForm, setCityForm] = useState({ name: '', state: '', icon_url: '' });
+
+  // Movie Form State (Add / Edit)
+  const [editingMovieId, setEditingMovieId] = useState(null);
   const [movieForm, setMovieForm] = useState({
     title: '',
     description: '',
     certificate: 'UA',
     poster_url: '',
     duration_mins: 150,
-    genres: 'Action, Drama',
-    languages: 'Hindi, English',
+    genres: ['Action', 'Drama'],
+    languages: ['Hindi', 'English'],
     formats: '2D, IMAX',
     section_tag: 'now_showing',
-    release_date: new Date().toISOString().slice(0, 10),
+    release_date: getTodayDate(),
   });
 
-  // City Form State
-  const [cityForm, setCityForm] = useState({ name: '', state: '' });
-
-  // Theater Form State (defaults to empty so "Select City" shows first)
+  // Theater Form State (Add / Edit)
+  const [editingTheaterId, setEditingTheaterId] = useState(null);
   const [theaterForm, setTheaterForm] = useState({
     city_id: '',
     name: '',
     address: '',
+    logo_url: '',
+    status: 'Active',
   });
 
-  // Screen Form State (defaults to empty so "Select City" and "Select Theater" show first)
-  const [screenCityId, setScreenCityId] = useState('');
-  const [screenTheaterId, setScreenTheaterId] = useState('');
+  // Screen & Seat Generator State
+  const [selectedTheaterForScreens, setSelectedTheaterForScreens] = useState(null);
   const [screenForm, setScreenForm] = useState({
     name: 'Audi 1 (IMAX)',
     rows_count: 10,
-    seats_per_row: 15,
+    seats_per_row: 12,
   });
 
-  // Showtime Form State (defaults to empty so placeholders show first)
+  // Showtime Form State
   const [showtimeForm, setShowtimeForm] = useState({
     movie_id: '',
     city_id: '',
     theater_id: '',
     screen_id: '',
-    start_time: '',
+    date: getTodayDate(),
     language: 'Hindi',
     format: '2D',
     price: 350,
+    slotTime: '18:00',
+    queuedSlots: [],
   });
 
-  const notify = (type, text) => {
-    setBanner({ type, text });
-    setTimeout(() => setBanner({ type: '', text: '' }), 5000);
+  const showToast = (type, text) => {
+    setSnackbar({ type, text });
+    setTimeout(() => {
+      setSnackbar({ type: '', text: '' });
+    }, 4000);
   };
 
-  const fetchBaseData = useCallback(async () => {
+  // Close 3-dot popovers on outside click
+  useEffect(() => {
+    const closeMenus = () => setOpenMenuId(null);
+    window.addEventListener('click', closeMenus);
+    return () => window.removeEventListener('click', closeMenus);
+  }, []);
+
+  const fetchCatalog = useCallback(async () => {
     try {
       const [moviesRes, citiesRes, theatersRes] = await Promise.all([
         api.get('/movies'),
@@ -98,37 +121,54 @@ export default function AdminDashboard() {
         api.get('/theaters'),
       ]);
 
-      const movieList = moviesRes.data?.movies ?? moviesRes.data ?? [];
-      const cityList = citiesRes.data?.cities ?? citiesRes.data ?? [];
-      const theaterList = theatersRes.data?.theaters ?? theatersRes.data ?? [];
+      const movieList = Array.isArray(moviesRes.data?.movies ?? moviesRes.data)
+        ? moviesRes.data?.movies ?? moviesRes.data
+        : [];
+      const cityList = Array.isArray(citiesRes.data?.cities ?? citiesRes.data)
+        ? citiesRes.data?.cities ?? citiesRes.data
+        : [];
+      const theaterList = Array.isArray(theatersRes.data?.theaters ?? theatersRes.data)
+        ? theatersRes.data?.theaters ?? theatersRes.data
+        : [];
 
-      setMovies(Array.isArray(movieList) ? movieList : []);
-      setCities(Array.isArray(cityList) ? cityList : []);
-      setTheaters(Array.isArray(theaterList) ? theaterList : []);
+      setMovies(movieList);
+      setCities(cityList);
+      setTheaters(theaterList);
+
+      // Load showtimes across movies so Schedule Showtimes & movie show counts stay accurate
+      if (movieList.length > 0) {
+        const stResults = await Promise.all(
+          movieList.map((m) =>
+            api
+              .get(`/movies/${m.id}/showtimes`)
+              .then((r) => {
+                const list = r.data?.showtimes ?? r.data ?? [];
+                return (Array.isArray(list) ? list : []).map((st) => ({
+                  ...st,
+                  movie_id: st.movie_id || m.id,
+                  movie_title: st.movie_title || m.title,
+                  movie_poster: st.poster_url || m.poster_url,
+                  movie_languages: m.languages || [],
+                }));
+              })
+              .catch(() => [])
+          )
+        );
+        setAllShowtimes(stResults.flat());
+      } else {
+        setAllShowtimes([]);
+      }
     } catch (err) {
-      notify('error', err.response?.data?.error || 'Failed to load catalog data');
+      showToast('error', err.response?.data?.error || 'Failed to load admin catalog');
     }
   }, []);
 
   useEffect(() => {
     if (String(user?.role || '').toLowerCase() === 'admin') {
-      fetchBaseData();
+      fetchCatalog();
     }
-  }, [user, fetchBaseData]);
+  }, [user, fetchCatalog]);
 
-  // Filter theaters strictly by the selected city in Venues & Screens tab
-  const filteredVenueTheaters = useMemo(() => {
-    if (!screenCityId) return [];
-    return theaters.filter((t) => String(t.city_id) === String(screenCityId));
-  }, [theaters, screenCityId]);
-
-  // Filter theaters strictly by the selected city in Showtimes tab
-  const filteredShowtimeTheaters = useMemo(() => {
-    if (!showtimeForm.city_id) return [];
-    return theaters.filter((t) => String(t.city_id) === String(showtimeForm.city_id));
-  }, [theaters, showtimeForm.city_id]);
-
-  // Fetch screens whenever a theater is chosen
   const loadScreensForTheater = useCallback(async (theaterId) => {
     if (!theaterId) {
       setScreens([]);
@@ -144,37 +184,50 @@ export default function AdminDashboard() {
   }, []);
 
   useEffect(() => {
-    if (activeTab === 'venues') {
-      loadScreensForTheater(screenTheaterId);
-    }
-  }, [activeTab, screenTheaterId, loadScreensForTheater]);
-
-  useEffect(() => {
-    if (activeTab === 'showtimes') {
+    if (activeTab === 'showtimes' && subView === 'form' && showtimeForm.theater_id) {
       loadScreensForTheater(showtimeForm.theater_id);
     }
-  }, [activeTab, showtimeForm.theater_id, loadScreensForTheater]);
+  }, [activeTab, subView, showtimeForm.theater_id, loadScreensForTheater]);
 
-  // Load scheduled showtimes preview for selected movie
-  const loadShowtimesForMovie = useCallback(async (movieId) => {
-    if (!movieId) {
-      setMovieShowtimes([]);
-      return;
-    }
-    try {
-      const res = await api.get(`/movies/${movieId}/showtimes`);
-      const list = res.data?.showtimes ?? res.data ?? [];
-      setMovieShowtimes(Array.isArray(list) ? list : []);
-    } catch {
-      setMovieShowtimes([]);
-    }
-  }, []);
+  // Derived lookups
+  const cityMap = useMemo(() => {
+    const map = {};
+    cities.forEach((c) => {
+      map[String(c.id)] = c;
+    });
+    return map;
+  }, [cities]);
 
-  useEffect(() => {
-    if (activeTab === 'showtimes') {
-      loadShowtimesForMovie(showtimeForm.movie_id);
-    }
-  }, [activeTab, showtimeForm.movie_id, loadShowtimesForMovie]);
+  const filteredShowtimeTheaters = useMemo(() => {
+    if (!showtimeForm.city_id) return theaters;
+    return theaters.filter((t) => String(t.city_id) === String(showtimeForm.city_id));
+  }, [theaters, showtimeForm.city_id]);
+
+  // Group showtimes by movie + theater for the Figma Schedule Showtimes cards
+  const groupedShowtimeCards = useMemo(() => {
+    const groups = {};
+    allShowtimes.forEach((st) => {
+      const key = `${st.movie_id}_${st.theater_name || st.screen_id}`;
+      if (!groups[key]) {
+        groups[key] = {
+          key,
+          movie_id: st.movie_id,
+          movie_title: st.movie_title || 'Untitled Movie',
+          movie_poster: st.movie_poster || '',
+          theater_name: st.theater_name || 'Cinema Hall',
+          city_name: st.city_name || '',
+          languages: st.movie_languages || [st.language],
+          slots: [],
+          allArchived: true,
+        };
+      }
+      groups[key].slots.push(st);
+      if (String(st.status || 'ACTIVE').toUpperCase() !== 'ARCHIVED') {
+        groups[key].allArchived = false;
+      }
+    });
+    return Object.values(groups);
+  }, [allShowtimes]);
 
   if (!user || String(user.role).toLowerCase() !== 'admin') {
     return (
@@ -191,13 +244,103 @@ export default function AdminDashboard() {
     );
   }
 
-  // --- Handlers ---
-  const handleCreateMovie = async (e) => {
+  // --- Navigation Switchers ---
+  const switchTab = (tab) => {
+    setActiveTab(tab);
+    setSubView('list');
+    setOpenMenuId(null);
+  };
+
+  const openAddMovieForm = () => {
+    setEditingMovieId(null);
+    setMovieForm({
+      title: '',
+      description: '',
+      certificate: 'UA',
+      poster_url: '',
+      duration_mins: 150,
+      genres: ['Action', 'Drama'],
+      languages: ['Hindi', 'English'],
+      formats: '2D, IMAX',
+      section_tag: 'now_showing',
+      release_date: getTodayDate(),
+    });
+    setSubView('form');
+  };
+
+  const openEditMovieForm = (movie) => {
+    setEditingMovieId(movie.id);
+    setMovieForm({
+      title: movie.title || '',
+      description: movie.description || '',
+      certificate: movie.certificate || 'UA',
+      poster_url: movie.poster_url || '',
+      duration_mins: movie.duration_mins || 150,
+      genres: Array.isArray(movie.genres) && movie.genres.length > 0 ? movie.genres : ['Drama'],
+      languages:
+        Array.isArray(movie.languages) && movie.languages.length > 0 ? movie.languages : ['Hindi'],
+      formats: Array.isArray(movie.formats) ? movie.formats.join(', ') : '2D',
+      section_tag: movie.section_tag || 'now_showing',
+      release_date: movie.release_date ? String(movie.release_date).slice(0, 10) : getTodayDate(),
+    });
+    setSubView('form');
+  };
+
+  const openAddTheaterForm = () => {
+    setEditingTheaterId(null);
+    setTheaterForm({
+      city_id: '',
+      name: '',
+      address: '',
+      logo_url: '',
+      status: 'Active',
+    });
+    setSubView('form');
+  };
+
+  const openEditTheaterForm = (theater) => {
+    setEditingTheaterId(theater.id);
+    setTheaterForm({
+      city_id: String(theater.city_id || ''),
+      name: theater.name || '',
+      address: theater.address || '',
+      logo_url: theater.logo_url || '',
+      status: 'Active',
+    });
+    setSubView('form');
+  };
+
+  const openManageScreens = (theater) => {
+    setSelectedTheaterForScreens(theater);
+    setScreenForm({ name: 'Audi 1 (IMAX)', rows_count: 10, seats_per_row: 12 });
+    loadScreensForTheater(theater.id);
+    setSubView('screens');
+  };
+
+  const openAddShowtimeForm = (preselectedMovieId = '') => {
+    setShowtimeForm({
+      movie_id: preselectedMovieId ? String(preselectedMovieId) : '',
+      city_id: '',
+      theater_id: '',
+      screen_id: '',
+      date: getTodayDate(),
+      language: 'Hindi',
+      format: '2D',
+      price: 350,
+      slotTime: '18:00',
+      queuedSlots: [],
+    });
+    setScreens([]);
+    setSubView('form');
+  };
+
+  // --- CRUD Handlers ---
+  const handleSaveMovie = async (e) => {
     e.preventDefault();
     setLoading(true);
     try {
       const splitCSV = (str) =>
-        str
+        String(str)
           .split(',')
           .map((s) => s.trim())
           .filter(Boolean);
@@ -213,57 +356,33 @@ export default function AdminDashboard() {
           )}`,
         rating: 0,
         duration_mins: Number(movieForm.duration_mins),
-        genres: splitCSV(movieForm.genres),
-        languages: splitCSV(movieForm.languages),
+        genres: movieForm.genres.length > 0 ? movieForm.genres : ['Drama'],
+        languages: movieForm.languages.length > 0 ? movieForm.languages : ['Hindi'],
         formats: splitCSV(movieForm.formats),
         section_tag: movieForm.section_tag,
         release_date: movieForm.release_date,
       };
 
-      await api.post('/movies', payload);
-      notify('success', `Movie "${payload.title}" added successfully.`);
-      setMovieForm((prev) => ({ ...prev, title: '', description: '', poster_url: '' }));
-      fetchBaseData();
+      if (editingMovieId) {
+        await api.put(`/movies/${editingMovieId}`, payload);
+        showToast('success', 'Movie has been successfully updated!');
+      } else {
+        await api.post('/movies', payload);
+        showToast('success', 'Movie has been successfully added!');
+      }
+
+      setSubView('list');
+      setEditingMovieId(null);
+      fetchCatalog();
     } catch (err) {
-      notify('error', err.response?.data?.error || 'Failed to create movie');
+      const status = err.response?.status;
+      if (editingMovieId && (status === 404 || status === 405)) {
+        showToast('error', 'PUT /movies/:id route is missing on your Go backend.');
+      } else {
+        showToast('error', err.response?.data?.error || 'Failed to save movie');
+      }
     } finally {
       setLoading(false);
-    }
-  };
-
-  const confirmDeleteMovie = async () => {
-    if (!movieToDelete) return;
-    setDeletingMovie(true);
-    try {
-      await api.delete(`/movies/${movieToDelete.id}`);
-      notify('success', `Deleted "${movieToDelete.title}".`);
-      if (String(showtimeForm.movie_id) === String(movieToDelete.id)) {
-        setShowtimeForm((prev) => ({ ...prev, movie_id: '' }));
-      }
-      setMovieToDelete(null);
-      fetchBaseData();
-    } catch (err) {
-      notify('error', err.response?.data?.error || 'Failed to delete movie');
-    } finally {
-      setDeletingMovie(false);
-    }
-  };
-
-  const confirmDeleteShowtime = async () => {
-    if (!showtimeToDelete) return;
-    setDeletingShowtime(true);
-    try {
-      await api.delete(`/showtimes/${showtimeToDelete.id}`);
-      notify(
-        'success',
-        `Deleted showtime at ${showtimeToDelete.theater_name} (${showtimeToDelete.screen_name}).`
-      );
-      setShowtimeToDelete(null);
-      loadShowtimesForMovie(showtimeForm.movie_id);
-    } catch (err) {
-      notify('error', err.response?.data?.error || 'Failed to delete showtime');
-    } finally {
-      setDeletingShowtime(false);
     }
   };
 
@@ -274,35 +393,53 @@ export default function AdminDashboard() {
       await api.post('/cities', {
         name: cityForm.name.trim(),
         state: cityForm.state.trim(),
+        icon_url: cityForm.icon_url.trim() || null,
       });
-      notify('success', `City "${cityForm.name}" created.`);
-      setCityForm({ name: '', state: '' });
-      fetchBaseData();
+      showToast('success', `City "${cityForm.name.trim()}" has been successfully added!`);
+      setCityForm({ name: '', state: '', icon_url: '' });
+      setShowCityModal(false);
+      fetchCatalog();
+      refreshCities();
     } catch (err) {
-      notify('error', err.response?.data?.error || 'Failed to create city');
+      showToast('error', err.response?.data?.error || 'Failed to add city');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleCreateTheater = async (e) => {
+  const handleSaveTheater = async (e) => {
     e.preventDefault();
     if (!theaterForm.city_id) {
-      notify('error', 'Please select a city first.');
+      showToast('error', 'Please select a city first.');
       return;
     }
     setLoading(true);
     try {
-      await api.post('/theaters', {
+      const payload = {
         city_id: normalizeId(theaterForm.city_id),
         name: theaterForm.name.trim(),
         address: theaterForm.address.trim(),
-      });
-      notify('success', `Theater "${theaterForm.name}" added.`);
-      setTheaterForm({ city_id: '', name: '', address: '' });
-      fetchBaseData();
+        logo_url: theaterForm.logo_url.trim() || null,
+      };
+
+      if (editingTheaterId) {
+        await api.put(`/theaters/${editingTheaterId}`, payload);
+        showToast('success', 'Theatre has been successfully updated!');
+      } else {
+        await api.post('/theaters', payload);
+        showToast('success', 'Theatre has been successfully added!');
+      }
+
+      setSubView('list');
+      setEditingTheaterId(null);
+      fetchCatalog();
     } catch (err) {
-      notify('error', err.response?.data?.error || 'Failed to create theater');
+      const status = err.response?.status;
+      if (editingTheaterId && (status === 404 || status === 405)) {
+        showToast('error', 'PUT /theaters/:id route is missing on your Go backend.');
+      } else {
+        showToast('error', err.response?.data?.error || 'Failed to save theatre');
+      }
     } finally {
       setLoading(false);
     }
@@ -310,378 +447,742 @@ export default function AdminDashboard() {
 
   const handleCreateScreen = async (e) => {
     e.preventDefault();
-    if (!screenTheaterId) {
-      notify('error', 'Please select a theater first.');
-      return;
-    }
+    if (!selectedTheaterForScreens) return;
     setLoading(true);
     try {
-      await api.post(`/theaters/${screenTheaterId}/screens`, {
+      await api.post(`/theaters/${selectedTheaterForScreens.id}/screens`, {
         name: screenForm.name.trim(),
         rows_count: Number(screenForm.rows_count),
         seats_per_row: Number(screenForm.seats_per_row),
       });
-      notify(
+      showToast(
         'success',
         `Screen "${screenForm.name}" created (${
           Number(screenForm.rows_count) * Number(screenForm.seats_per_row)
-        } seats generated).`
+        } seats generated)!`
       );
       setScreenForm((prev) => ({ ...prev, name: '' }));
-      loadScreensForTheater(screenTheaterId);
+      loadScreensForTheater(selectedTheaterForScreens.id);
     } catch (err) {
-      notify('error', err.response?.data?.error || 'Failed to create screen');
+      showToast('error', err.response?.data?.error || 'Failed to create screen');
     } finally {
       setLoading(false);
     }
   };
 
-  const handleCreateShowtime = async (e) => {
+  const addShowtimeSlotToQueue = () => {
+    if (!showtimeForm.slotTime) return;
+    if (showtimeForm.queuedSlots.includes(showtimeForm.slotTime)) return;
+    setShowtimeForm((prev) => ({
+      ...prev,
+      queuedSlots: [...prev.queuedSlots, prev.slotTime].sort(),
+    }));
+  };
+
+  const handleSaveShowtimes = async (e) => {
     e.preventDefault();
-    if (!showtimeForm.movie_id || !showtimeForm.city_id || !showtimeForm.screen_id || !showtimeForm.start_time) {
-      notify('error', 'Please select a movie, city, theater, screen, and date/time.');
+    if (!showtimeForm.movie_id || !showtimeForm.screen_id || !showtimeForm.date) {
+      showToast('error', 'Please select a movie, theatre, screen, and date.');
       return;
     }
-    const selectedDate = new Date(showtimeForm.start_time);
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
-    if (Number.isNaN(selectedDate.getTime()) || selectedDate < startOfToday) {
-      notify('error', "Showtime and seats cannot be created before today's date.");
+
+    const timesToCreate =
+      showtimeForm.queuedSlots.length > 0 ? showtimeForm.queuedSlots : [showtimeForm.slotTime];
+
+    if (timesToCreate.length === 0 || !timesToCreate[0]) {
+      showToast('error', 'Please pick at least one start time.');
       return;
     }
+
     setLoading(true);
     try {
-      await api.post('/showtimes', {
-        movie_id: normalizeId(showtimeForm.movie_id),
-        screen_id: normalizeId(showtimeForm.screen_id),
-        start_time: selectedDate.toISOString(),
-        language: showtimeForm.language,
-        format: showtimeForm.format,
-        price: Number(showtimeForm.price),
-      });
-      notify('success', `Showtime scheduled at ₹${showtimeForm.price}.`);
-      setShowtimeForm((prev) => ({ ...prev, start_time: '' }));
-      loadShowtimesForMovie(showtimeForm.movie_id);
+      for (const timeStr of timesToCreate) {
+        const dt = new Date(`${showtimeForm.date}T${timeStr}:00`);
+        await api.post('/showtimes', {
+          movie_id: normalizeId(showtimeForm.movie_id),
+          screen_id: normalizeId(showtimeForm.screen_id),
+          start_time: dt.toISOString(),
+          language: showtimeForm.language,
+          format: showtimeForm.format,
+          price: Number(showtimeForm.price),
+        });
+      }
+
+      showToast('success', 'Showtime has been successfully added!');
+      setSubView('list');
+      fetchCatalog();
     } catch (err) {
-      notify('error', err.response?.data?.error || 'Failed to schedule showtime');
+      showToast('error', err.response?.data?.error || 'Failed to schedule showtime');
     } finally {
       setLoading(false);
     }
   };
 
-  const cardStyle = {
-    backgroundColor: '#ffffff',
-    border: '1px solid #e5e7eb',
-    borderRadius: '12px',
-    padding: '1.5rem',
-    marginBottom: '1.5rem',
+  const handleConfirmAction = async () => {
+    if (!confirmModal) return;
+    setProcessingConfirm(true);
+    const { entity, item } = confirmModal;
+
+    try {
+      if (entity === 'movie') {
+        await api.delete(`/movies/${item.id}`);
+        showToast('success', 'Movie has been successfully deleted!');
+        fetchCatalog();
+      } else if (entity === 'theater') {
+        await api.delete(`/theaters/${item.id}`);
+        showToast('success', 'Theatre has been successfully deleted!');
+        fetchCatalog();
+      } else if (entity === 'showtime') {
+        // Archive all active slots in the selected card (removes from active booking + marks archived in UI)
+        const slotsToArchive = item.slots || [item];
+        for (const sl of slotsToArchive) {
+          await api.delete(`/showtimes/${sl.id}`).catch(() => null);
+        }
+        setAllShowtimes((prev) =>
+          prev.map((st) =>
+            slotsToArchive.some((s) => String(s.id) === String(st.id))
+              ? { ...st, status: 'ARCHIVED' }
+              : st
+          )
+        );
+        showToast('success', 'Showtime has been successfully Archived!');
+      }
+      setConfirmModal(null);
+    } catch (err) {
+      showToast('error', err.response?.data?.error || `Failed to ${confirmModal.mode} ${entity}`);
+    } finally {
+      setProcessingConfirm(false);
+    }
   };
 
-  const labelStyle = {
-    display: 'block',
-    fontSize: '0.8rem',
-    fontWeight: 600,
-    color: '#374151',
-    marginBottom: '0.35rem',
+  // Helper for Movie status badge matching Figma
+  const getMovieBadge = (movie) => {
+    const tag = String(movie.section_tag || '').toLowerCase();
+    if (tag === 'upcoming') return { label: 'Upcoming', cls: 'upcoming' };
+    if (tag === 'expired') return { label: 'Expired', cls: 'expired' };
+    return { label: 'Now Showing', cls: 'now-showing' };
   };
+
+  const selectedCityObj = cityMap[String(theaterForm.city_id)];
 
   return (
     <div>
-      {/* Sub-Navigation Tabs */}
+      {/* Top-Center Green Snackbar Toast (Matches Figma) */}
+      {snackbar.text && (
+        <div className={`figma-snackbar ${snackbar.type === 'error' ? 'error' : 'success'}`}>
+          {snackbar.type === 'error' ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
+          <span>{snackbar.text}</span>
+        </div>
+      )}
+
+      {/* Sub-Navigation Bar */}
       <div className="subnav-tabs">
         <div className="subnav-tabs-inner">
           <button
             type="button"
             className={`subnav-tab-btn ${activeTab === 'movies' ? 'active' : ''}`}
-            onClick={() => setActiveTab('movies')}
+            onClick={() => switchTab('movies')}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Film size={15} /> Movies ({movies.length})
+              <Film size={15} /> Movie Management ({movies.length})
             </span>
           </button>
           <button
             type="button"
-            className={`subnav-tab-btn ${activeTab === 'venues' ? 'active' : ''}`}
-            onClick={() => setActiveTab('venues')}
+            className={`subnav-tab-btn ${activeTab === 'theaters' ? 'active' : ''}`}
+            onClick={() => switchTab('theaters')}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Building2 size={15} /> Theaters & Screens ({theaters.length})
+              <Building2 size={15} /> Theatre &amp; Cities ({theaters.length})
             </span>
           </button>
           <button
             type="button"
             className={`subnav-tab-btn ${activeTab === 'showtimes' ? 'active' : ''}`}
-            onClick={() => setActiveTab('showtimes')}
+            onClick={() => switchTab('showtimes')}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-              <CalendarClock size={15} /> Showtimes
+              <CalendarClock size={15} /> Showtime Scheduling
             </span>
           </button>
         </div>
       </div>
 
       <div className="container">
-        <div style={{ marginBottom: '1.25rem' }}>
-          <h1 style={{ fontSize: '1.45rem', fontWeight: 800, color: '#111827' }}>
-            Admin Studio
-          </h1>
-          <p style={{ fontSize: '0.85rem', color: '#6b7280' }}>
-            Manage catalog titles, cinema halls, seat layouts, and screening schedules.
-          </p>
-        </div>
+        {/* ================================================================= */}
+        {/* TAB 1: MOVIE MANAGEMENT                                           */}
+        {/* ================================================================= */}
+        {activeTab === 'movies' && subView === 'list' && (
+          <>
+            <div className="breadcrumb">
+              <Link to="/">Home</Link>
+              <span>/</span>
+              <span className="current">Movie Management</span>
+            </div>
 
-        {banner.text && (
-          <div
-            className="error-banner"
-            style={
-              banner.type === 'success'
-                ? {
-                    backgroundColor: '#ecfdf5',
-                    borderColor: '#6ee7b7',
-                    color: '#065f46',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                  }
-                : { display: 'flex', alignItems: 'center', gap: '0.5rem' }
-            }
-          >
-            {banner.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
-            <span>{banner.text}</span>
-          </div>
+            <div className="admin-page-header">
+              <h1 className="admin-page-title">Manage Movies</h1>
+              <button type="button" className="btn-pink-outline" onClick={openAddMovieForm}>
+                + Add New Movie
+              </button>
+            </div>
+
+            {movies.length === 0 ? (
+              <div className="admin-empty-box">
+                <Film size={34} color="#e93578" style={{ marginBottom: '0.5rem' }} />
+                <h3>No movies added yet</h3>
+                <p style={{ color: '#6b7280', fontSize: '0.86rem', margin: '0.3rem 0 1rem' }}>
+                  Click "+ Add New Movie" to publish your first title.
+                </p>
+                <button type="button" className="btn btn-pink btn-sm" onClick={openAddMovieForm}>
+                  + Add New Movie
+                </button>
+              </div>
+            ) : (
+              <div className="admin-card-list">
+                {movies.map((m) => {
+                  const badge = getMovieBadge(m);
+                  const showsCount = allShowtimes.filter(
+                    (s) => String(s.movie_id) === String(m.id)
+                  ).length;
+
+                  return (
+                    <div key={m.id} className="admin-row-card">
+                      <div className="admin-row-left">
+                        <img
+                          src={
+                            m.poster_url ||
+                            `https://placehold.co/120x160/111827/e93578?text=${encodeURIComponent(
+                              m.title
+                            )}`
+                          }
+                          alt={m.title}
+                          className="admin-movie-thumb"
+                        />
+
+                        <div>
+                          <div className="admin-pill-row">
+                            <span className={`status-pill ${badge.cls}`}>{badge.label}</span>
+                            <span className="meta-count-pill">Shows Added : {showsCount}</span>
+                          </div>
+
+                          <div className="admin-row-title">{m.title}</div>
+
+                          <div className="admin-chip-row">
+                            {(m.languages || []).map((lang) => (
+                              <span key={lang} className="tiny-tag-chip">
+                                {lang}
+                              </span>
+                            ))}
+                          </div>
+
+                          <div className="admin-row-sub">
+                            {(m.genres || []).join(', ')} • {m.certificate} • {m.duration_mins}m
+                          </div>
+                        </div>
+                      </div>
+
+                      <div
+                        className="admin-kebab-wrap"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenMenuId(openMenuId === `m-${m.id}` ? null : `m-${m.id}`);
+                        }}
+                      >
+                        <button type="button" className="kebab-btn" aria-label="Actions">
+                          <MoreVertical size={18} />
+                        </button>
+
+                        {openMenuId === `m-${m.id}` && (
+                          <div className="admin-popover-menu">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                openEditMovieForm(m);
+                              }}
+                            >
+                              <Pencil size={14} /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="danger"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                setConfirmModal({ mode: 'delete', entity: 'movie', item: m });
+                              }}
+                            >
+                              <Trash2 size={14} /> Delete
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
 
-        {/* TAB 1: MOVIES */}
-        {activeTab === 'movies' && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 1fr', gap: '1.5rem', alignItems: 'start' }}>
-            <form onSubmit={handleCreateMovie} style={cardStyle}>
-              <h2 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '1rem' }}>
-                Add New Movie
-              </h2>
+        {/* ADD / EDIT MOVIE FORM (Matches Figma Basic Info Screen) */}
+        {activeTab === 'movies' && subView === 'form' && (
+          <>
+            <div className="breadcrumb">
+              <Link to="/">Home</Link>
+              <span>/</span>
+              <button
+                type="button"
+                className="breadcrumb-link-btn"
+                onClick={() => setSubView('list')}
+              >
+                Movie Management
+              </button>
+              <span>/</span>
+              <span className="current">{editingMovieId ? 'Edit Movie' : 'Add New Movie'}</span>
+            </div>
 
-              <div style={{ marginBottom: '0.85rem' }}>
-                <label style={labelStyle}>Movie Title *</label>
+            <form onSubmit={handleSaveMovie} className="figma-form-container">
+              <h2 className="figma-form-heading">Basic Info</h2>
+
+              <div className="floating-field">
+                <label>Movie Title</label>
                 <input
                   type="text"
-                  className="input"
                   required
-                  placeholder="e.g. Ramayana: Part One"
+                  placeholder="Harry Potter Season 3"
                   value={movieForm.title}
                   onChange={(e) => setMovieForm({ ...movieForm, title: e.target.value })}
                 />
               </div>
 
-              <div style={{ marginBottom: '0.85rem' }}>
-                <label style={labelStyle}>Synopsis / Description *</label>
+              <div className="floating-field">
+                <label>Movie Description</label>
                 <textarea
-                  className="input"
-                  rows={3}
+                  rows={4}
                   required
-                  placeholder="Short storyline..."
+                  placeholder="Enter movie storyline..."
                   value={movieForm.description}
                   onChange={(e) => setMovieForm({ ...movieForm, description: e.target.value })}
                 />
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
-                <div>
-                  <label style={labelStyle}>Certificate</label>
+              <div className="figma-form-grid-2">
+                <div className="floating-field">
+                  <label>Genre</label>
                   <select
-                    className="input"
-                    value={movieForm.certificate}
-                    onChange={(e) => setMovieForm({ ...movieForm, certificate: e.target.value })}
+                    value=""
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val && !movieForm.genres.includes(val)) {
+                        setMovieForm({ ...movieForm, genres: [...movieForm.genres, val] });
+                      }
+                    }}
                   >
-                    <option value="U">U</option>
-                    <option value="UA">UA</option>
-                    <option value="A">A</option>
-                    <option value="S">S</option>
+                    <option value="">Add Genre...</option>
+                    {GENRE_OPTIONS.map((g) => (
+                      <option key={g} value={g}>
+                        {g}
+                      </option>
+                    ))}
                   </select>
+                  <div className="removable-chips-wrap">
+                    {movieForm.genres.map((g) => (
+                      <span key={g} className="removable-chip">
+                        {g}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMovieForm({
+                              ...movieForm,
+                              genres: movieForm.genres.filter((x) => x !== g),
+                            })
+                          }
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
                 </div>
 
-                <div>
-                  <label style={labelStyle}>Duration (mins)</label>
-                  <input
-                    type="number"
-                    className="input"
-                    min={30}
-                    required
-                    value={movieForm.duration_mins}
-                    onChange={(e) => setMovieForm({ ...movieForm, duration_mins: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label style={labelStyle}>Section Tag</label>
+                <div className="floating-field">
+                  <label>Language(s)</label>
                   <select
-                    className="input"
-                    value={movieForm.section_tag}
-                    onChange={(e) => setMovieForm({ ...movieForm, section_tag: e.target.value })}
+                    value=""
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val && !movieForm.languages.includes(val)) {
+                        setMovieForm({ ...movieForm, languages: [...movieForm.languages, val] });
+                      }
+                    }}
                   >
-                    <option value="now_showing">Now Showing</option>
-                    <option value="recommended">Recommended</option>
-                    <option value="upcoming">Upcoming</option>
+                    <option value="">Add Language...</option>
+                    {LANGUAGE_OPTIONS.map((l) => (
+                      <option key={l} value={l}>
+                        {l}
+                      </option>
+                    ))}
                   </select>
+                  <div className="removable-chips-wrap">
+                    {movieForm.languages.map((lang) => (
+                      <span key={lang} className="removable-chip">
+                        {lang}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setMovieForm({
+                              ...movieForm,
+                              languages: movieForm.languages.filter((x) => x !== lang),
+                            })
+                          }
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
-                <div>
-                  <label style={labelStyle}>Release Date</label>
+              <div className="figma-form-grid-2">
+                <div className="floating-field">
+                  <label>Release Date</label>
                   <input
                     type="date"
-                    className="input"
                     required
                     value={movieForm.release_date}
                     onChange={(e) => setMovieForm({ ...movieForm, release_date: e.target.value })}
                   />
                 </div>
 
-                <div>
-                  <label style={labelStyle}>Poster Image URL (optional)</label>
+                <div className="floating-field">
+                  <label>Duration (mins)</label>
+                  <input
+                    type="number"
+                    min={30}
+                    required
+                    value={movieForm.duration_mins}
+                    onChange={(e) => setMovieForm({ ...movieForm, duration_mins: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div className="figma-form-grid-2">
+                <div className="floating-field">
+                  <label>Status</label>
+                  <select
+                    value={movieForm.section_tag}
+                    onChange={(e) => setMovieForm({ ...movieForm, section_tag: e.target.value })}
+                  >
+                    <option value="now_showing">Now Showing</option>
+                    <option value="upcoming">Upcoming</option>
+                    <option value="latest">Latest</option>
+                    <option value="trending">Trending</option>
+                  </select>
+                </div>
+
+                <div className="floating-field">
+                  <label>Certificate &amp; Formats</label>
+                  <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    <select
+                      style={{ width: '90px' }}
+                      value={movieForm.certificate}
+                      onChange={(e) => setMovieForm({ ...movieForm, certificate: e.target.value })}
+                    >
+                      <option value="U">U</option>
+                      <option value="UA">UA</option>
+                      <option value="A">A</option>
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="2D, IMAX"
+                      value={movieForm.formats}
+                      onChange={(e) => setMovieForm({ ...movieForm, formats: e.target.value })}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Poster URL + Live Preview Box */}
+              <div style={{ marginTop: '0.5rem' }}>
+                <label className="upload-section-label">Upload Poster (Image URL)</label>
+                <div className="floating-field" style={{ marginBottom: '0.75rem' }}>
+                  <label>Poster URL</label>
                   <input
                     type="url"
-                    className="input"
-                    placeholder="https://..."
+                    placeholder="https://image.tmdb.org/t/p/w500/..."
                     value={movieForm.poster_url}
                     onChange={(e) => setMovieForm({ ...movieForm, poster_url: e.target.value })}
                   />
                 </div>
-              </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem', marginBottom: '1.1rem' }}>
-                <div>
-                  <label style={labelStyle}>Genres (comma-separated)</label>
-                  <input
-                    type="text"
-                    className="input"
-                    value={movieForm.genres}
-                    onChange={(e) => setMovieForm({ ...movieForm, genres: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label style={labelStyle}>Languages</label>
-                  <input
-                    type="text"
-                    className="input"
-                    value={movieForm.languages}
-                    onChange={(e) => setMovieForm({ ...movieForm, languages: e.target.value })}
-                  />
-                </div>
-
-                <div>
-                  <label style={labelStyle}>Formats</label>
-                  <input
-                    type="text"
-                    className="input"
-                    value={movieForm.formats}
-                    onChange={(e) => setMovieForm({ ...movieForm, formats: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              <button type="submit" className="btn btn-pink" disabled={loading}>
-                <Plus size={16} /> {loading ? 'Saving...' : 'Publish Movie'}
-              </button>
-            </form>
-
-            {/* Existing Movies Catalog */}
-            <div style={cardStyle}>
-              <h2 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '1rem' }}>
-                Active Catalog ({movies.length})
-              </h2>
-
-              {movies.length === 0 ? (
-                <p style={{ color: '#6b7280', fontSize: '0.88rem' }}>No movies in database yet.</p>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-                  {movies.map((m) => (
-                    <div
-                      key={m.id}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        padding: '0.75rem',
-                        border: '1px solid #f3f4f6',
-                        borderRadius: '8px',
-                      }}
+                {movieForm.poster_url ? (
+                  <div className="url-preview-box">
+                    <img src={movieForm.poster_url} alt="Poster preview" />
+                    <button
+                      type="button"
+                      className="preview-clear-x"
+                      onClick={() => setMovieForm({ ...movieForm, poster_url: '' })}
                     >
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: '0.94rem', color: '#111827' }}>
-                          {m.title}{' '}
-                          <span style={{ fontSize: '0.72rem', color: '#6b7280', fontWeight: 500 }}>
-                            ({m.certificate} • {m.duration_mins}m)
-                          </span>
-                        </div>
-                        <div style={{ fontSize: '0.76rem', color: '#6b7280' }}>
-                          {(m.languages || []).join(', ')} • Tag: <strong>{m.section_tag}</strong>
+                      ×
+                    </button>
+                  </div>
+                ) : (
+                  <div className="dashed-upload-placeholder">
+                    <ImageIcon size={24} color="#9ca3af" />
+                    <span>Paste image URL above to preview poster</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="figma-form-actions">
+                <button type="submit" className="btn btn-pink" disabled={loading}>
+                  {loading ? 'Saving...' : editingMovieId ? 'Update' : 'Add'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-pink-outline"
+                  onClick={() => setSubView('list')}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 2: THEATRE & CITY MANAGEMENT                                  */}
+        {/* ================================================================= */}
+        {activeTab === 'theaters' && subView === 'list' && (
+          <>
+            <div className="breadcrumb">
+              <Link to="/">Home</Link>
+              <span>/</span>
+              <span className="current">Theatre Management</span>
+            </div>
+
+            <div className="admin-page-header">
+              <h1 className="admin-page-title">Manage Theatres</h1>
+              <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setShowCityModal(true)}
+                >
+                  + Add City ({cities.length})
+                </button>
+                <button type="button" className="btn-pink-outline" onClick={openAddTheaterForm}>
+                  + Add New Theatre
+                </button>
+              </div>
+            </div>
+
+            {/* Active Cities Strip (Keeps City management visible and accessible) */}
+            {cities.length > 0 && (
+              <div className="cities-strip-bar">
+                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#6b7280' }}>
+                  Active Cities:
+                </span>
+                {cities.map((c) => (
+                  <span key={c.id} className="city-badge-chip">
+                    {c.icon_url && (
+                      <img
+                        src={c.icon_url}
+                        alt=""
+                        style={{ width: '14px', height: '14px', objectFit: 'contain' }}
+                      />
+                    )}
+                    {c.name}
+                    {c.state ? `, ${c.state}` : ''}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {theaters.length === 0 ? (
+              <div className="admin-empty-box">
+                <Building2 size={34} color="#e93578" style={{ marginBottom: '0.5rem' }} />
+                <h3>No theatres added yet</h3>
+                <p style={{ color: '#6b7280', fontSize: '0.86rem', margin: '0.3rem 0 1rem' }}>
+                  Add a city first if needed, then click "+ Add New Theatre".
+                </p>
+                <button type="button" className="btn btn-pink btn-sm" onClick={openAddTheaterForm}>
+                  + Add New Theatre
+                </button>
+              </div>
+            ) : (
+              <div className="admin-card-list">
+                {theaters.map((t) => {
+                  const city = cityMap[String(t.city_id)];
+                  const theaterShows = allShowtimes.filter(
+                    (s) =>
+                      String(s.theater_id) === String(t.id) ||
+                      String(s.theater_name || '').toLowerCase() ===
+                        String(t.name || '').toLowerCase()
+                  );
+                  const uniqueMovieTitles = [
+                    ...new Set(theaterShows.map((s) => s.movie_title).filter(Boolean)),
+                  ];
+
+                  return (
+                    <div key={t.id} className="admin-row-card">
+                      <div className="admin-row-left">
+                        {t.logo_url ? (
+                          <img src={t.logo_url} alt={t.name} className="admin-theatre-circle-img" />
+                        ) : (
+                          <div className="admin-theatre-circle-fallback">
+                            {String(t.name || 'TH').slice(0, 3).toUpperCase()}
+                          </div>
+                        )}
+
+                        <div>
+                          <div className="admin-pill-row">
+                            <span className="admin-row-title" style={{ marginBottom: 0 }}>
+                              {t.name}
+                            </span>
+                            <span className="status-pill now-showing">Active</span>
+                            <button
+                              type="button"
+                              className="meta-count-pill clickable"
+                              onClick={() => openManageScreens(t)}
+                              title="Configure screens & seats"
+                            >
+                              Configure Screens &amp; Seats
+                            </button>
+                          </div>
+
+                          <div
+                            className="admin-row-sub"
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.3rem',
+                              marginTop: '0.3rem',
+                            }}
+                          >
+                            <MapPin size={13} color="#6b7280" />
+                            <span>
+                              {t.address}
+                              {city ? `, ${city.name}` : ''}
+                            </span>
+                          </div>
+
+                          <div className="admin-chip-row" style={{ marginTop: '0.4rem' }}>
+                            {uniqueMovieTitles.length > 0 ? (
+                              uniqueMovieTitles.map((title) => (
+                                <span key={title} className="tiny-tag-chip">
+                                  {title}
+                                </span>
+                              ))
+                            ) : (
+                              <span className="tiny-tag-chip">Ready for showtimes</span>
+                            )}
+                          </div>
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        style={{ borderColor: '#fca5a5', color: '#dc2626' }}
-                        onClick={() => setMovieToDelete(m)}
+                      <div
+                        className="admin-kebab-wrap"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setOpenMenuId(openMenuId === `t-${t.id}` ? null : `t-${t.id}`);
+                        }}
                       >
-                        <Trash2 size={14} /> Delete
-                      </button>
+                        <button type="button" className="kebab-btn" aria-label="Actions">
+                          <MoreVertical size={18} />
+                        </button>
+
+                        {openMenuId === `t-${t.id}` && (
+                          <div className="admin-popover-menu">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                openManageScreens(t);
+                              }}
+                            >
+                              <Monitor size={14} /> Screens &amp; Seats
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                openEditTheaterForm(t);
+                              }}
+                            >
+                              <Pencil size={14} /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="danger"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                setConfirmModal({ mode: 'delete', entity: 'theater', item: t });
+                              }}
+                            >
+                              <Trash2 size={14} /> Delete
+                            </button>
+                          </div>
+                        )}
+                      </div>
                     </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
         )}
 
-        {/* TAB 2: THEATERS & SCREENS */}
-        {activeTab === 'venues' && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', alignItems: 'start' }}>
-            <div>
-              {/* Step 1: Add City */}
-              <form onSubmit={handleCreateCity} style={cardStyle}>
-                <h2 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '0.85rem' }}>
-                  1. Add City
-                </h2>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.85rem' }}>
-                  <div>
-                    <label style={labelStyle}>City Name *</label>
-                    <input
-                      type="text"
-                      className="input"
-                      required
-                      placeholder="e.g. Noida"
-                      value={cityForm.name}
-                      onChange={(e) => setCityForm({ ...cityForm, name: e.target.value })}
-                    />
-                  </div>
-                  <div>
-                    <label style={labelStyle}>State *</label>
-                    <input
-                      type="text"
-                      className="input"
-                      required
-                      placeholder="e.g. Uttar Pradesh"
-                      value={cityForm.state}
-                      onChange={(e) => setCityForm({ ...cityForm, state: e.target.value })}
-                    />
-                  </div>
-                </div>
-                <button type="submit" className="btn btn-outline btn-sm" disabled={loading}>
-                  <Plus size={14} /> Add City
-                </button>
-              </form>
+        {/* ADD / EDIT THEATRE FORM (Matches Figma Add New Theatre) */}
+        {activeTab === 'theaters' && subView === 'form' && (
+          <>
+            <div className="breadcrumb">
+              <Link to="/">Home</Link>
+              <span>/</span>
+              <button
+                type="button"
+                className="breadcrumb-link-btn"
+                onClick={() => setSubView('list')}
+              >
+                Theatre Management
+              </button>
+              <span>/</span>
+              <span className="current">
+                {editingTheaterId ? 'Edit Theatre' : 'Add New Theatre'}
+              </span>
+            </div>
 
-              {/* Step 2: Add Theater */}
-              <form onSubmit={handleCreateTheater} style={cardStyle}>
-                <h2 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '0.85rem' }}>
-                  2. Add Theater / Multiplex
-                </h2>
-                <div style={{ marginBottom: '0.75rem' }}>
-                  <label style={labelStyle}>City *</label>
+            <form onSubmit={handleSaveTheater} className="figma-form-container">
+              <h2 className="figma-form-heading">Basic Info</h2>
+
+              <div className="floating-field">
+                <label>Theatre Name</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Cinepolis"
+                  value={theaterForm.name}
+                  onChange={(e) => setTheaterForm({ ...theaterForm, name: e.target.value })}
+                />
+              </div>
+
+              <div className="floating-field">
+                <label>Theatre Address</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="2nd Floor, Viviana Mall, Thane West, Mumbai"
+                  value={theaterForm.address}
+                  onChange={(e) => setTheaterForm({ ...theaterForm, address: e.target.value })}
+                />
+              </div>
+
+              <div className="figma-form-grid-2">
+                <div className="floating-field">
+                  <label>City</label>
                   <select
-                    className="input"
                     required
                     value={theaterForm.city_id}
                     onChange={(e) => setTheaterForm({ ...theaterForm, city_id: e.target.value })}
@@ -689,187 +1190,331 @@ export default function AdminDashboard() {
                     <option value="">Select City</option>
                     {cities.map((c) => (
                       <option key={c.id} value={c.id}>
-                        {c.name} {c.state ? `(${c.state})` : ''}
+                        {c.name}
                       </option>
                     ))}
                   </select>
                 </div>
 
-                <div style={{ marginBottom: '0.75rem' }}>
-                  <label style={labelStyle}>Theater Name *</label>
+                <div className="floating-field">
+                  <label>State</label>
                   <input
                     type="text"
-                    className="input"
-                    required
-                    placeholder="e.g. PVR Superplex Logix"
-                    value={theaterForm.name}
-                    onChange={(e) => setTheaterForm({ ...theaterForm, name: e.target.value })}
+                    readOnly
+                    placeholder="Auto-filled from City"
+                    value={selectedCityObj?.state || ''}
                   />
                 </div>
+              </div>
 
-                <div style={{ marginBottom: '1rem' }}>
-                  <label style={labelStyle}>Address *</label>
+              <div className="figma-form-grid-2">
+                <div className="floating-field">
+                  <label>Status</label>
+                  <select
+                    value={theaterForm.status}
+                    onChange={(e) => setTheaterForm({ ...theaterForm, status: e.target.value })}
+                  >
+                    <option value="Active">Active</option>
+                    <option value="Inactive">Inactive</option>
+                  </select>
+                </div>
+
+                <div className="floating-field">
+                  <label>Theatre Logo URL</label>
                   <input
-                    type="text"
-                    className="input"
-                    required
-                    placeholder="Logix City Center Mall, Sector 32, Noida"
-                    value={theaterForm.address}
-                    onChange={(e) => setTheaterForm({ ...theaterForm, address: e.target.value })}
+                    type="url"
+                    placeholder="https://.../theatre-logo.png"
+                    value={theaterForm.logo_url}
+                    onChange={(e) => setTheaterForm({ ...theaterForm, logo_url: e.target.value })}
                   />
                 </div>
+              </div>
 
+              <div style={{ marginTop: '0.5rem' }}>
+                <label className="upload-section-label">Upload Theatre Icon (URL Preview)</label>
+                {theaterForm.logo_url ? (
+                  <div className="url-preview-box circle">
+                    <img src={theaterForm.logo_url} alt="Theatre icon preview" />
+                    <button
+                      type="button"
+                      className="preview-clear-x"
+                      onClick={() => setTheaterForm({ ...theaterForm, logo_url: '' })}
+                    >
+                      ×
+                    </button>
+                  </div>
+                ) : (
+                  <div className="dashed-upload-placeholder">
+                    <ImageIcon size={24} color="#9ca3af" />
+                    <span>Paste logo URL above to preview icon</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="figma-form-actions">
                 <button type="submit" className="btn btn-pink" disabled={loading}>
-                  <Plus size={16} /> Create Theater
+                  {loading ? 'Saving...' : editingTheaterId ? 'Update' : 'Add'}
                 </button>
-              </form>
+                <button
+                  type="button"
+                  className="btn-pink-outline"
+                  onClick={() => setSubView('list')}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </>
+        )}
+
+        {/* CONFIGURE SCREENS & SEATS SUB-VIEW */}
+        {activeTab === 'theaters' && subView === 'screens' && selectedTheaterForScreens && (
+          <>
+            <div className="breadcrumb">
+              <Link to="/">Home</Link>
+              <span>/</span>
+              <button
+                type="button"
+                className="breadcrumb-link-btn"
+                onClick={() => setSubView('list')}
+              >
+                Theatre Management
+              </button>
+              <span>/</span>
+              <span className="current">{selectedTheaterForScreens.name} — Screens</span>
             </div>
 
-            {/* Step 3: Add Screen & Generate Seats */}
-            <div style={cardStyle}>
-              <h2 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '0.85rem' }}>
-                3. Configure Screens & Seat Layout
+            <div className="figma-form-container">
+              <h2 className="figma-form-heading">
+                Configure Screens &amp; Seats ({selectedTheaterForScreens.name})
               </h2>
 
               <form onSubmit={handleCreateScreen}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.75rem' }}>
-                  <div>
-                    <label style={labelStyle}>City *</label>
-                    <select
-                      className="input"
-                      required
-                      value={screenCityId}
-                      onChange={(e) => {
-                        setScreenCityId(e.target.value);
-                        setScreenTheaterId('');
-                        setScreens([]);
-                      }}
-                    >
-                      <option value="">Select City</option>
-                      {cities.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label style={labelStyle}>Theater *</label>
-                    <select
-                      className="input"
-                      required
-                      disabled={!screenCityId}
-                      value={screenTheaterId}
-                      onChange={(e) => setScreenTheaterId(e.target.value)}
-                    >
-                      <option value="">
-                        {screenCityId ? 'Select Theater' : 'Select City First'}
-                      </option>
-                      {filteredVenueTheaters.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <div style={{ marginBottom: '0.75rem' }}>
-                  <label style={labelStyle}>Screen / Audi Name *</label>
+                <div className="floating-field">
+                  <label>Screen / Audi Name</label>
                   <input
                     type="text"
-                    className="input"
                     required
-                    placeholder="e.g. Audi 1 (IMAX)"
+                    placeholder="Audi 1 (IMAX)"
                     value={screenForm.name}
                     onChange={(e) => setScreenForm({ ...screenForm, name: e.target.value })}
                   />
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '1rem' }}>
-                  <div>
-                    <label style={labelStyle}>Rows Count *</label>
+                <div className="figma-form-grid-2">
+                  <div className="floating-field">
+                    <label>Rows Count (A–Z)</label>
                     <input
                       type="number"
-                      className="input"
                       min={1}
                       max={26}
                       required
                       value={screenForm.rows_count}
-                      onChange={(e) => setScreenForm({ ...screenForm, rows_count: e.target.value })}
+                      onChange={(e) =>
+                        setScreenForm({ ...screenForm, rows_count: e.target.value })
+                      }
                     />
                   </div>
-                  <div>
-                    <label style={labelStyle}>Seats Per Row *</label>
+                  <div className="floating-field">
+                    <label>Seats Per Row</label>
                     <input
                       type="number"
-                      className="input"
                       min={1}
                       max={30}
                       required
                       value={screenForm.seats_per_row}
-                      onChange={(e) => setScreenForm({ ...screenForm, seats_per_row: e.target.value })}
+                      onChange={(e) =>
+                        setScreenForm({ ...screenForm, seats_per_row: e.target.value })
+                      }
                     />
                   </div>
                 </div>
 
-                <button type="submit" className="btn btn-pink" disabled={loading || !screenTheaterId}>
-                  <Monitor size={15} /> Add Screen & Generate Seats
-                </button>
+                <div className="figma-form-actions" style={{ marginBottom: '1.75rem' }}>
+                  <button type="submit" className="btn btn-pink" disabled={loading}>
+                    <Monitor size={15} /> Add Screen &amp; Generate Seats
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-pink-outline"
+                    onClick={() => setSubView('list')}
+                  >
+                    Back to Theatres
+                  </button>
+                </div>
               </form>
 
-              <hr style={{ margin: '1.25rem 0', borderColor: '#f3f4f6' }} />
-
-              <h3 style={{ fontSize: '0.9rem', fontWeight: 700, marginBottom: '0.6rem' }}>
-                Existing Screens in Selected Theater ({screens.length})
+              <h3 style={{ fontSize: '0.92rem', fontWeight: 700, marginBottom: '0.65rem' }}>
+                Existing Screens ({screens.length})
               </h3>
-              {!screenTheaterId ? (
-                <p style={{ fontSize: '0.82rem', color: '#6b7280' }}>
-                  Select a city and theater above to view configured screens.
-                </p>
-              ) : screens.length === 0 ? (
-                <p style={{ fontSize: '0.82rem', color: '#6b7280' }}>
-                  No screens configured for this theater yet.
+              {screens.length === 0 ? (
+                <p style={{ fontSize: '0.84rem', color: '#6b7280' }}>
+                  No screens configured for this theatre yet.
                 </p>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                <div className="admin-card-list">
                   {screens.map((sc) => (
-                    <div
-                      key={sc.id}
-                      style={{
-                        padding: '0.6rem 0.85rem',
-                        backgroundColor: '#f9fafb',
-                        borderRadius: '8px',
-                        fontSize: '0.84rem',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                      }}
-                    >
+                    <div key={sc.id} className="admin-row-card" style={{ padding: '0.8rem 1rem' }}>
                       <strong>{sc.name}</strong>
-                      <span style={{ color: '#6b7280' }}>
-                        {sc.rows_count} rows × {sc.seats_per_row} seats
+                      <span className="meta-count-pill">
+                        Total Seats : {sc.total_seats || sc.rows_count * sc.seats_per_row}
                       </span>
                     </div>
                   ))}
                 </div>
               )}
             </div>
-          </div>
+          </>
         )}
 
-        {/* TAB 3: SHOWTIMES */}
-        {activeTab === 'showtimes' && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', alignItems: 'start' }}>
-            <form onSubmit={handleCreateShowtime} style={cardStyle}>
-              <h2 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '1rem' }}>
-                Schedule a Showtime
-              </h2>
+        {/* ================================================================= */}
+        {/* TAB 3: SHOWTIME SCHEDULING                                        */}
+        {/* ================================================================= */}
+        {activeTab === 'showtimes' && subView === 'list' && (
+          <>
+            <div className="breadcrumb">
+              <Link to="/">Home</Link>
+              <span>/</span>
+              <span className="current">Showtime Scheduling</span>
+            </div>
 
-              <div style={{ marginBottom: '0.75rem' }}>
-                <label style={labelStyle}>Movie *</label>
+            <div className="admin-page-header">
+              <h1 className="admin-page-title">Schedule Showtimes</h1>
+              <button
+                type="button"
+                className="btn-pink-outline"
+                onClick={() => openAddShowtimeForm()}
+              >
+                + Add New Showtime
+              </button>
+            </div>
+
+            {groupedShowtimeCards.length === 0 ? (
+              <div className="admin-empty-box">
+                <CalendarClock size={34} color="#e93578" style={{ marginBottom: '0.5rem' }} />
+                <h3>No showtimes scheduled yet</h3>
+                <p style={{ color: '#6b7280', fontSize: '0.86rem', margin: '0.3rem 0 1rem' }}>
+                  Click "+ Add New Showtime" to assign screening slots to a movie and theatre.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-pink btn-sm"
+                  onClick={() => openAddShowtimeForm()}
+                >
+                  + Add New Showtime
+                </button>
+              </div>
+            ) : (
+              <div className="admin-card-list">
+                {groupedShowtimeCards.map((card) => (
+                  <div
+                    key={card.key}
+                    className={`admin-row-card ${card.allArchived ? 'archived-faded' : ''}`}
+                  >
+                    <div className="admin-row-left">
+                      <img
+                        src={
+                          card.movie_poster ||
+                          `https://placehold.co/120x160/111827/e93578?text=${encodeURIComponent(
+                            card.movie_title
+                          )}`
+                        }
+                        alt={card.movie_title}
+                        className="admin-movie-thumb"
+                      />
+
+                      <div>
+                        <div className="admin-row-title">{card.movie_title}</div>
+                        <div className="admin-row-sub" style={{ marginBottom: '0.45rem' }}>
+                          {card.theater_name}
+                          {card.city_name ? ` | ${card.city_name}` : ''}
+                        </div>
+
+                        <div className="admin-chip-row" style={{ marginBottom: '0.35rem' }}>
+                          {card.slots.map((sl) => {
+                            const timeLabel = new Date(sl.start_time).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            });
+                            return (
+                              <span key={sl.id} className="tiny-tag-chip">
+                                {timeLabel} ({sl.screen_name || sl.format}) • ₹
+                                {Number(sl.price).toFixed(0)}
+                              </span>
+                            );
+                          })}
+                        </div>
+
+                        <div className="admin-row-sub">
+                          {[...new Set(card.slots.map((s) => s.language))].join(', ')}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div
+                      className="admin-kebab-wrap"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpenMenuId(openMenuId === `st-${card.key}` ? null : `st-${card.key}`);
+                      }}
+                    >
+                      <button type="button" className="kebab-btn" aria-label="Actions">
+                        <MoreVertical size={18} />
+                      </button>
+
+                      {openMenuId === `st-${card.key}` && (
+                        <div className="admin-popover-menu">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              openAddShowtimeForm(card.movie_id);
+                            }}
+                          >
+                            <Pencil size={14} /> Update
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setOpenMenuId(null);
+                              setConfirmModal({ mode: 'archive', entity: 'showtime', item: card });
+                            }}
+                          >
+                            <Archive size={14} /> Archive
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+
+        {/* ADD NEW SHOWTIME FORM (Matches Figma Add New Showtime) */}
+        {activeTab === 'showtimes' && subView === 'form' && (
+          <>
+            <div className="breadcrumb">
+              <Link to="/">Home</Link>
+              <span>/</span>
+              <button
+                type="button"
+                className="breadcrumb-link-btn"
+                onClick={() => setSubView('list')}
+              >
+                Showtime Scheduling
+              </button>
+              <span>/</span>
+              <span className="current">Add New Showtime</span>
+            </div>
+
+            <form onSubmit={handleSaveShowtimes} className="figma-form-container">
+              <h2 className="figma-form-heading">Basic Info</h2>
+
+              <div className="floating-field">
+                <label>Movie</label>
                 <select
-                  className="input"
                   required
                   value={showtimeForm.movie_id}
                   onChange={(e) => setShowtimeForm({ ...showtimeForm, movie_id: e.target.value })}
@@ -883,12 +1528,10 @@ export default function AdminDashboard() {
                 </select>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.75rem' }}>
-                <div>
-                  <label style={labelStyle}>City *</label>
+              <div className="figma-form-grid-2">
+                <div className="floating-field">
+                  <label>City</label>
                   <select
-                    className="input"
-                    required
                     value={showtimeForm.city_id}
                     onChange={(e) => {
                       setShowtimeForm({
@@ -900,7 +1543,7 @@ export default function AdminDashboard() {
                       setScreens([]);
                     }}
                   >
-                    <option value="">Select City</option>
+                    <option value="">All Cities</option>
                     {cities.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
@@ -909,12 +1552,10 @@ export default function AdminDashboard() {
                   </select>
                 </div>
 
-                <div>
-                  <label style={labelStyle}>Theater *</label>
+                <div className="floating-field">
+                  <label>Theatre</label>
                   <select
-                    className="input"
                     required
-                    disabled={!showtimeForm.city_id}
                     value={showtimeForm.theater_id}
                     onChange={(e) => {
                       setShowtimeForm({
@@ -925,9 +1566,7 @@ export default function AdminDashboard() {
                       setScreens([]);
                     }}
                   >
-                    <option value="">
-                      {showtimeForm.city_id ? 'Select Theater' : 'Select City First'}
-                    </option>
+                    <option value="">Select Theatre</option>
                     {filteredShowtimeTheaters.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.name}
@@ -937,278 +1576,273 @@ export default function AdminDashboard() {
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '0.75rem' }}>
-                <div>
-                  <label style={labelStyle}>Screen *</label>
-                  <select
-                    className="input"
+              <div className="figma-form-grid-2">
+                <div className="floating-field">
+                  <label>Date</label>
+                  <input
+                    type="date"
+                    min={getTodayDate()}
                     required
-                    disabled={!showtimeForm.theater_id}
-                    value={showtimeForm.screen_id}
-                    onChange={(e) => setShowtimeForm({ ...showtimeForm, screen_id: e.target.value })}
+                    value={showtimeForm.date}
+                    onChange={(e) => setShowtimeForm({ ...showtimeForm, date: e.target.value })}
+                  />
+                </div>
+
+                <div className="floating-field">
+                  <label>Language</label>
+                  <select
+                    value={showtimeForm.language}
+                    onChange={(e) => setShowtimeForm({ ...showtimeForm, language: e.target.value })}
                   >
-                    <option value="">
-                      {showtimeForm.theater_id ? 'Select Screen' : 'Select Theater First'}
-                    </option>
-                    {screens.map((sc) => (
-                      <option key={sc.id} value={sc.id}>
-                        {sc.name}
+                    {LANGUAGE_OPTIONS.map((l) => (
+                      <option key={l} value={l}>
+                        {l}
                       </option>
                     ))}
                   </select>
                 </div>
-
-                <div>
-                  <label style={labelStyle}>Date & Start Time *</label>
-                  <input
-                    type="datetime-local"
-                    className="input"
-                    min={getTodayMinDateTime()}
-                    required
-                    value={showtimeForm.start_time}
-                    onChange={(e) => setShowtimeForm({ ...showtimeForm, start_time: e.target.value })}
-                  />
-                </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '0.75rem', marginBottom: '1.1rem' }}>
-                <div>
-                  <label style={labelStyle}>Language</label>
-                  <select
-                    className="input"
-                    value={showtimeForm.language}
-                    onChange={(e) => setShowtimeForm({ ...showtimeForm, language: e.target.value })}
-                  >
-                    <option value="Hindi">Hindi</option>
-                    <option value="English">English</option>
-                    <option value="Tamil">Tamil</option>
-                    <option value="Telugu">Telugu</option>
-                  </select>
-                </div>
+              {/* Nested Add Showtime Slot Card (Matches Figma) */}
+              <div className="nested-showtime-card">
+                <h3 style={{ fontSize: '0.92rem', fontWeight: 700, marginBottom: '0.9rem' }}>
+                  Add Showtime
+                </h3>
 
-                <div>
-                  <label style={labelStyle}>Format</label>
-                  <select
-                    className="input"
-                    value={showtimeForm.format}
-                    onChange={(e) => setShowtimeForm({ ...showtimeForm, format: e.target.value })}
-                  >
-                    <option value="2D">2D</option>
-                    <option value="3D">3D</option>
-                    <option value="IMAX">IMAX</option>
-                    <option value="4DX">4DX</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label style={labelStyle}>Ticket Price (₹) *</label>
-                  <input
-                    type="number"
-                    className="input"
-                    min={50}
-                    required
-                    value={showtimeForm.price}
-                    onChange={(e) => setShowtimeForm({ ...showtimeForm, price: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              <button type="submit" className="btn btn-pink" disabled={loading}>
-                <CalendarClock size={16} /> {loading ? 'Scheduling...' : 'Publish Showtime'}
-              </button>
-            </form>
-
-            {/* Scheduled Showtimes Preview */}
-            <div style={cardStyle}>
-              <h2 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '1rem' }}>
-                Scheduled Showtimes for Selected Movie ({movieShowtimes.length})
-              </h2>
-
-              {!showtimeForm.movie_id ? (
-                <p style={{ color: '#6b7280', fontSize: '0.86rem' }}>
-                  Select a movie to view its scheduled showtimes.
-                </p>
-              ) : movieShowtimes.length === 0 ? (
-                <p style={{ color: '#6b7280', fontSize: '0.86rem' }}>
-                  No active showtimes scheduled for this movie yet.
-                </p>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
-                  {movieShowtimes.map((st) => (
-                    <div
-                      key={st.id}
-                      style={{
-                        padding: '0.75rem',
-                        border: '1px solid #f3f4f6',
-                        borderRadius: '8px',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: '0.75rem',
-                      }}
+                <div className="figma-form-grid-2">
+                  <div className="floating-field">
+                    <label>Screen / Audi</label>
+                    <select
+                      required
+                      disabled={!showtimeForm.theater_id}
+                      value={showtimeForm.screen_id}
+                      onChange={(e) =>
+                        setShowtimeForm({ ...showtimeForm, screen_id: e.target.value })
+                      }
                     >
-                      <div>
-                        <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>
-                          {st.theater_name} • {st.screen_name}
-                        </div>
-                        <div style={{ fontSize: '0.78rem', color: '#6b7280' }}>
-                          {new Date(st.start_time).toLocaleString([], {
-                            day: '2-digit',
-                            month: 'short',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}{' '}
-                          - {st.language} ({st.format})
-                        </div>
-                      </div>
+                      <option value="">
+                        {showtimeForm.theater_id ? 'Select Screen' : 'Select Theatre First'}
+                      </option>
+                      {screens.map((sc) => (
+                        <option key={sc.id} value={sc.id}>
+                          {sc.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexShrink: 0 }}>
-                        <span
-                          style={{
-                            fontWeight: 700,
-                            color: '#e93578',
-                            fontSize: '0.9rem',
-                          }}
-                        >
-                          ₹{Number(st.price).toFixed(0)}
-                        </span>
+                  <div className="floating-field">
+                    <label>Start Time</label>
+                    <input
+                      type="time"
+                      required
+                      value={showtimeForm.slotTime}
+                      onChange={(e) =>
+                        setShowtimeForm({ ...showtimeForm, slotTime: e.target.value })
+                      }
+                    />
+                  </div>
+                </div>
 
+                <div className="figma-form-grid-2">
+                  <div className="floating-field" style={{ marginBottom: 0 }}>
+                    <label>Format</label>
+                    <select
+                      value={showtimeForm.format}
+                      onChange={(e) => setShowtimeForm({ ...showtimeForm, format: e.target.value })}
+                    >
+                      <option value="2D">2D</option>
+                      <option value="3D">3D</option>
+                      <option value="IMAX">IMAX</option>
+                      <option value="4DX">4DX</option>
+                    </select>
+                  </div>
+
+                  <div className="floating-field" style={{ marginBottom: 0 }}>
+                    <label>Ticket Price (₹)</label>
+                    <input
+                      type="number"
+                      min={50}
+                      required
+                      value={showtimeForm.price}
+                      onChange={(e) => setShowtimeForm({ ...showtimeForm, price: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                {showtimeForm.queuedSlots.length > 0 && (
+                  <div className="removable-chips-wrap" style={{ marginTop: '0.85rem' }}>
+                    {showtimeForm.queuedSlots.map((slot) => (
+                      <span key={slot} className="removable-chip">
+                        {slot}
                         <button
                           type="button"
-                          className="btn btn-outline btn-sm"
-                          style={{ borderColor: '#fca5a5', color: '#dc2626' }}
-                          onClick={() => setShowtimeToDelete(st)}
+                          onClick={() =>
+                            setShowtimeForm((prev) => ({
+                              ...prev,
+                              queuedSlots: prev.queuedSlots.filter((s) => s !== slot),
+                            }))
+                          }
                         >
-                          <Trash2 size={14} /> Delete
+                          ×
                         </button>
-                      </div>
-                    </div>
-                  ))}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1rem' }}>
+                  <button
+                    type="button"
+                    className="btn-pink-outline btn-sm"
+                    onClick={addShowtimeSlotToQueue}
+                  >
+                    <Plus size={14} /> Add Showtime
+                  </button>
                 </div>
-              )}
-            </div>
-          </div>
+              </div>
+
+              <div className="figma-form-actions">
+                <button type="submit" className="btn btn-pink" disabled={loading}>
+                  {loading ? 'Saving...' : 'Add'}
+                </button>
+                <button
+                  type="button"
+                  className="btn-pink-outline"
+                  onClick={() => setSubView('list')}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </>
         )}
       </div>
 
-      {/* Custom Delete Movie Confirmation Modal */}
-      {movieToDelete && (
-        <div className="modal-backdrop" onClick={() => !deletingMovie && setMovieToDelete(null)}>
-          <div
-            className="modal-card"
-            style={{ maxWidth: '420px', textAlign: 'center' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div
-              style={{
-                width: '44px',
-                height: '44px',
-                borderRadius: '999px',
-                backgroundColor: '#fef2f2',
-                color: '#dc2626',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto 0.85rem',
-              }}
+      {/* =================================================================== */}
+      {/* ADD CITY MODAL (Preserves City Management Workflow)                 */}
+      {/* =================================================================== */}
+      {showCityModal && (
+        <div className="modal-backdrop" onClick={() => setShowCityModal(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setShowCityModal(false)}
             >
-              <Trash2 size={20} />
-            </div>
+              <X size={20} />
+            </button>
 
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#111827', marginBottom: '0.4rem' }}>
-              Delete "{movieToDelete.title}"?
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '1rem' }}>
+              Add New City
             </h3>
-            <p style={{ fontSize: '0.85rem', color: '#6b7280', marginBottom: '1.25rem', lineHeight: 1.5 }}>
-              This will permanently remove the movie along with all of its scheduled showtimes and bookings.
-            </p>
 
-            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem' }}>
-              <button
-                type="button"
-                className="btn btn-outline"
-                disabled={deletingMovie}
-                onClick={() => setMovieToDelete(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn btn-pink"
-                style={{ backgroundColor: '#dc2626' }}
-                disabled={deletingMovie}
-                onClick={confirmDeleteMovie}
-              >
-                {deletingMovie ? 'Deleting...' : 'Yes, Delete Movie'}
-              </button>
-            </div>
+            <form onSubmit={handleCreateCity}>
+              <div className="floating-field">
+                <label>City Name</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Noida"
+                  value={cityForm.name}
+                  onChange={(e) => setCityForm({ ...cityForm, name: e.target.value })}
+                />
+              </div>
+
+              <div className="floating-field">
+                <label>State</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Uttar Pradesh"
+                  value={cityForm.state}
+                  onChange={(e) => setCityForm({ ...cityForm, state: e.target.value })}
+                />
+              </div>
+
+              <div className="floating-field">
+                <label>City Icon URL (optional)</label>
+                <input
+                  type="url"
+                  placeholder="https://.../city-icon.png"
+                  value={cityForm.icon_url}
+                  onChange={(e) => setCityForm({ ...cityForm, icon_url: e.target.value })}
+                />
+              </div>
+
+              <div className="figma-form-actions" style={{ justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn-pink-outline"
+                  onClick={() => setShowCityModal(false)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-pink" disabled={loading}>
+                  {loading ? 'Adding...' : 'Add City'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
 
-      {/* Custom Delete Showtime Confirmation Modal */}
-      {showtimeToDelete && (
+      {/* =================================================================== */}
+      {/* FIGMA DELETE / ARCHIVE CONFIRMATION MODAL                           */}
+      {/* =================================================================== */}
+      {confirmModal && (
         <div
           className="modal-backdrop"
-          onClick={() => !deletingShowtime && setShowtimeToDelete(null)}
+          onClick={() => !processingConfirm && setConfirmModal(null)}
         >
           <div
-            className="modal-card"
-            style={{ maxWidth: '420px', textAlign: 'center' }}
+            className="modal-card figma-confirm-modal"
             onClick={(e) => e.stopPropagation()}
           >
-            <div
-              style={{
-                width: '44px',
-                height: '44px',
-                borderRadius: '999px',
-                backgroundColor: '#fef2f2',
-                color: '#dc2626',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                margin: '0 auto 0.85rem',
-              }}
-            >
-              <Trash2 size={20} />
-            </div>
-
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#111827', marginBottom: '0.4rem' }}>
-              Delete This Showtime?
+            <h3 className="figma-confirm-title">
+              {confirmModal.mode === 'archive' ? 'Archive ?' : 'Delete ?'}
             </h3>
-            <p style={{ fontSize: '0.85rem', color: '#6b7280', marginBottom: '1.25rem', lineHeight: 1.5 }}>
-              Remove the{' '}
-              <strong>
-                {new Date(showtimeToDelete.start_time).toLocaleString([], {
-                  day: '2-digit',
-                  month: 'short',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
-              </strong>{' '}
-              ({showtimeToDelete.language} • {showtimeToDelete.format}) screening at{' '}
-              <strong>
-                {showtimeToDelete.theater_name} — {showtimeToDelete.screen_name}
-              </strong>
-              ? Any bookings for this showtime will also be removed.
+
+            <p className="figma-confirm-body">
+              {confirmModal.mode === 'archive' ? (
+                <>
+                  Are you sure you want to archive this
+                  <br />
+                  <strong>Showtime?</strong>
+                </>
+              ) : (
+                <>
+                  Are you sure you want to delete this
+                  <br />
+                  <strong>
+                    {confirmModal.entity === 'movie'
+                      ? `Movie : ${confirmModal.item.title} ?`
+                      : `Theatre : ${confirmModal.item.name}?`}
+                  </strong>
+                </>
+              )}
             </p>
 
-            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem' }}>
+            <div className="figma-confirm-actions">
               <button
                 type="button"
-                className="btn btn-outline"
-                disabled={deletingShowtime}
-                onClick={() => setShowtimeToDelete(null)}
+                className="btn-pink-outline"
+                disabled={processingConfirm}
+                onClick={() => setConfirmModal(null)}
               >
                 Cancel
               </button>
               <button
                 type="button"
                 className="btn btn-pink"
-                style={{ backgroundColor: '#dc2626' }}
-                disabled={deletingShowtime}
-                onClick={confirmDeleteShowtime}
+                disabled={processingConfirm}
+                onClick={handleConfirmAction}
               >
-                {deletingShowtime ? 'Deleting...' : 'Yes, Delete Showtime'}
+                {processingConfirm
+                  ? 'Please wait...'
+                  : confirmModal.mode === 'archive'
+                  ? 'Archive'
+                  : 'Delete'}
               </button>
             </div>
           </div>
