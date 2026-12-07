@@ -21,6 +21,7 @@ export default function Checkout() {
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [releasing, setReleasing] = useState(false);
   const allowLeaveRef = useRef(false);
+  const pendingRedirectRef = useRef(null);
 
   // Payment modal state ('CARD' | 'NETBANKING' | 'UPI')
   const [payModalOpen, setPayModalOpen] = useState(false);
@@ -85,6 +86,7 @@ export default function Checkout() {
     const handlePopState = () => {
       if (allowLeaveRef.current) return;
       window.history.pushState({ checkoutGuard: true }, '', window.location.href);
+      pendingRedirectRef.current = null;
       setPayModalOpen(false);
       setShowCancelModal(true);
     };
@@ -93,9 +95,38 @@ export default function Checkout() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [confirmedData, isExpired]);
 
+  useEffect(() => {
+    if (confirmedData || isExpired) return;
+
+    const handleLinkClick = (e) => {
+      if (allowLeaveRef.current) return;
+      const anchor = e.target.closest('a[href]');
+      if (!anchor) return;
+
+      const targetUrl = new URL(anchor.href, window.location.origin);
+      if (
+        targetUrl.origin === window.location.origin &&
+        targetUrl.pathname !== window.location.pathname
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        pendingRedirectRef.current = `${targetUrl.pathname}${targetUrl.search}`;
+        setPayModalOpen(false);
+        setShowCancelModal(true);
+      }
+    };
+
+    document.addEventListener('click', handleLinkClick, true);
+    return () => document.removeEventListener('click', handleLinkClick, true);
+  }, [confirmedData, isExpired]);
+
   const returnToSeatMap = () => {
     allowLeaveRef.current = true;
-    if (resolvedShowtimeId) {
+    const nextPath = pendingRedirectRef.current;
+    pendingRedirectRef.current = null;
+    if (nextPath) {
+      navigate(nextPath, { replace: true });
+    } else if (resolvedShowtimeId) {
       navigate(`/showtimes/${resolvedShowtimeId}/seats`, { replace: true });
     } else {
       navigate('/', { replace: true });
@@ -246,7 +277,14 @@ export default function Checkout() {
         <button
           type="button"
           className="btn btn-outline btn-sm"
-          onClick={() => (isExpired ? returnToSeatMap() : setShowCancelModal(true))}
+          onClick={() => {
+            pendingRedirectRef.current = null;
+            if (isExpired) {
+              returnToSeatMap();
+            } else {
+              setShowCancelModal(true);
+            }
+          }}
         >
           <ArrowLeft size={14} /> Change Seats
         </button>
@@ -391,7 +429,15 @@ export default function Checkout() {
 
       {/* Cancel Transaction Confirmation Modal */}
       {showCancelModal && (
-        <div className="modal-backdrop" onClick={() => !releasing && setShowCancelModal(false)}>
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!releasing) {
+              pendingRedirectRef.current = null;
+              setShowCancelModal(false);
+            }
+          }}
+        >
           <div
             className="modal-card"
             style={{ maxWidth: '400px', textAlign: 'center', padding: '1.75rem' }}
@@ -418,7 +464,10 @@ export default function Checkout() {
                 type="button"
                 className="btn btn-pink"
                 disabled={releasing}
-                onClick={() => setShowCancelModal(false)}
+                onClick={() => {
+                  pendingRedirectRef.current = null;
+                  setShowCancelModal(false);
+                }}
               >
                 No
               </button>
