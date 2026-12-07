@@ -142,16 +142,7 @@ export default function Checkout() {
     };
 
     try {
-      let res;
-      try {
-        res = await api.post('/bookings/confirm', payload);
-      } catch (firstErr) {
-        if (firstErr.response?.status === 404) {
-          res = await api.post(`/bookings/${bookingId}/confirm`, payload);
-        } else {
-          throw firstErr;
-        }
-      }
+      const res = await api.post(`/bookings/${bookingId}/confirm`, payload);
 
       const result = res.data?.booking || res.data || {};
       allowLeaveRef.current = true;
