@@ -41,6 +41,7 @@ const normalizeSeats = (payload) => {
       seatType,
       status,
       price: unitPrice,
+      lockedUntil: item.locked_until || null,
     };
   });
 };
@@ -108,11 +109,70 @@ export default function SeatSelection() {
     //Behind the scenes, a timer quietly calls GET /showtimes/:id/seats 
     // every 5 seconds without showing a loading spinner.
     //so that the user sees real-time seat availability without having to refresh the page.
-    const interval = setInterval(() => {
-      fetchSeats(true);
-    }, 5000);
-    return () => clearInterval(interval);
+    const baseUrl = (api.defaults.baseURL || '').replace(/\/$/, '');
+    const eventSource = new EventSource(`${baseUrl}/showtimes/${id}/stream`);
+
+    eventSource.addEventListener('seat-update', (event) => {
+      const update = JSON.parse(event.data);
+      const changedIds = new Set(
+        (update.showtime_seat_ids || update.seat_ids || []).map(String)
+      );
+      const nextStatus = String(update.status || 'AVAILABLE').toUpperCase();
+
+      setSeats((prev) =>
+        prev.map((seat) =>
+          changedIds.has(String(seat.showtimeSeatId)) || changedIds.has(String(seat.seatId))
+            ? {
+                ...seat,
+                status: nextStatus,
+                lockedUntil: update.locked_until || null,
+              }
+            : seat
+        )
+      );
+
+      if (nextStatus !== 'AVAILABLE') {
+        setSelectedIds((prev) =>
+          prev.filter((sid) => !changedIds.has(String(sid)))
+        );
+      }
+    });
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        fetchSeats(true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      eventSource.close();
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [id, fetchSeats]);
+
+  useEffect(() => {
+    const expiryTimer = setInterval(() => {
+      const now = Date.now();
+      setSeats((prev) => {
+        let changed = false;
+        const next = prev.map((seat) => {
+          if (
+            seat.status === 'LOCKED' &&
+            seat.lockedUntil &&
+            new Date(seat.lockedUntil).getTime() <= now
+          ) {
+            changed = true;
+            return { ...seat, status: 'AVAILABLE', lockedUntil: null };
+          }
+          return seat;
+        });
+        return changed ? next : prev;
+      });
+    }, 1000);
+
+    return () => clearInterval(expiryTimer);
+  }, []);
 
   // Group seats by tier -> row_label -> sorted seat_number
   const groupedByTier = useMemo(() => {
