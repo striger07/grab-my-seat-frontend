@@ -50,7 +50,7 @@ export default function AdminDashboard() {
 
   // City inline/modal creator state (kept intact!)
   const [showCityModal, setShowCityModal] = useState(false);
-  const [cityForm, setCityForm] = useState({ name: '', state: '', icon_url: '' });
+  const [cityForm, setCityForm] = useState({ name: '', state: '' });
 
   // Movie Form State (Add / Edit)
   const [editingMovieId, setEditingMovieId] = useState(null);
@@ -388,15 +388,30 @@ export default function AdminDashboard() {
 
   const handleCreateCity = async (e) => {
     e.preventDefault();
+    const trimmedName = cityForm.name.trim();
+    const trimmedState = cityForm.state.trim();
+
+    if (!trimmedName || !trimmedState) {
+      showToast('error', 'Please enter both city name and state.');
+      return;
+    }
+
+    const alreadyExists = cities.some(
+      (c) => String(c.name || '').trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (alreadyExists) {
+      showToast('error', `City "${trimmedName}" already exists!`);
+      return;
+    }
+
     setLoading(true);
     try {
       await api.post('/cities', {
-        name: cityForm.name.trim(),
-        state: cityForm.state.trim(),
-        icon_url: cityForm.icon_url.trim() || null,
+        name: trimmedName,
+        state: trimmedState,
       });
-      showToast('success', `City "${cityForm.name.trim()}" has been successfully added!`);
-      setCityForm({ name: '', state: '', icon_url: '' });
+      showToast('success', `City "${trimmedName}" has been successfully added!`);
+      setCityForm({ name: '', state: '' });
       setShowCityModal(false);
       fetchCatalog();
       refreshCities();
@@ -987,13 +1002,7 @@ export default function AdminDashboard() {
                 </span>
                 {cities.map((c) => (
                   <span key={c.id} className="city-badge-chip">
-                    {c.icon_url && (
-                      <img
-                        src={c.icon_url}
-                        alt=""
-                        style={{ width: '14px', height: '14px', objectFit: 'contain' }}
-                      />
-                    )}
+                    <Building2 size={13} color="#e93578" />
                     {c.name}
                     {c.state ? `, ${c.state}` : ''}
                   </span>
@@ -1757,16 +1766,6 @@ export default function AdminDashboard() {
                   placeholder="Uttar Pradesh"
                   value={cityForm.state}
                   onChange={(e) => setCityForm({ ...cityForm, state: e.target.value })}
-                />
-              </div>
-
-              <div className="floating-field">
-                <label>City Icon URL (optional)</label>
-                <input
-                  type="url"
-                  placeholder="https://.../city-icon.png"
-                  value={cityForm.icon_url}
-                  onChange={(e) => setCityForm({ ...cityForm, icon_url: e.target.value })}
                 />
               </div>
 
