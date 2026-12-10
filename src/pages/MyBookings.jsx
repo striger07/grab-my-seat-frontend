@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import {
   Film,
@@ -19,7 +19,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
   const { user, logout } = auth;
   const navigate = useNavigate();
 
-  const [activeTab, setActiveTab] = useState(defaultTab); // 'profile' | 'history'
+  const [activeTab, setActiveTab] = useState(defaultTab);
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedTicket, setSelectedTicket] = useState(null);
@@ -33,13 +33,26 @@ export default function MyBookings({ defaultTab = 'history' }) {
 
   // Cancel Booking Modal & Feedback Banner State
   const [bookingToCancel, setBookingToCancel] = useState(null);
+  const [cancelError, setCancelError] = useState('');
   const [cancelling, setCancelling] = useState(false);
   const [banner, setBanner] = useState({ type: '', text: '' });
+  const bannerTimerRef = useRef(null);
 
-  const notify = (type, text) => {
+  const notify = useCallback((type, text) => {
+    if (bannerTimerRef.current) {
+      clearTimeout(bannerTimerRef.current);
+    }
     setBanner({ type, text });
-    setTimeout(() => setBanner({ type: '', text: '' }), 5000);
-  };
+    bannerTimerRef.current = setTimeout(() => {
+      setBanner({ type: '', text: '' });
+    }, 5000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     setActiveTab(defaultTab);
@@ -81,10 +94,14 @@ export default function MyBookings({ defaultTab = 'history' }) {
 
     bookings.forEach((b) => {
       const startTime = b.start_time || b.showtime?.start_time;
-      const ts = startTime ? new Date(startTime).getTime() : 0;
+      const endTime = b.end_time || b.showtime?.end_time;
+      const startTs = startTime ? new Date(startTime).getTime() : 0;
+      const cutoffTs = endTime
+        ? new Date(endTime).getTime()
+        : startTs + 2 * 60 * 60 * 1000;
       const status = String(b.status || '').toUpperCase();
 
-      if (ts >= now && status !== 'CANCELLED') {
+      if (cutoffTs >= now && status === 'CONFIRMED') {
         upcoming.push(b);
       } else {
         past.push(b);
@@ -148,6 +165,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
       'this show';
 
     setCancelling(true);
+    setCancelError('');
     try {
       await api.post(`/bookings/${bookingId}/cancel`);
 
@@ -166,8 +184,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
       setBookingToCancel(null);
       notify('success', `Booking for "${movieTitle}" cancelled and seats released.`);
     } catch (err) {
-      notify(
-        'error',
+      setCancelError(
         err.response?.data?.error || 'Unable to cancel booking. Please try again.'
       );
     } finally {
@@ -210,7 +227,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
   const getReminderLabel = (startTime) => {
     if (!startTime) return null;
     const diffMs = new Date(startTime).getTime() - Date.now();
-    if (diffMs <= 0) return null;
+    if (diffMs <= 0) return 'Show in progress';
 
     const totalHours = Math.floor(diffMs / (1000 * 60 * 60));
     const mins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
@@ -323,7 +340,10 @@ export default function MyBookings({ defaultTab = 'history' }) {
               type="button"
               className="btn btn-outline btn-sm"
               style={{ borderColor: '#fca5a5', color: '#dc2626' }}
-              onClick={() => setBookingToCancel(b)}
+              onClick={() => {
+                setCancelError('');
+                setBookingToCancel(b);
+              }}
             >
               <Ban size={14} /> Cancel Booking
             </button>
@@ -625,6 +645,8 @@ export default function MyBookings({ defaultTab = 'history' }) {
               will be released immediately for other moviegoers.
             </p>
 
+            {cancelError && <div className="error-banner">{cancelError}</div>}
+
             <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem' }}>
               <button
                 type="button"
@@ -691,7 +713,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
                   ]
                     .filter(Boolean)
                     .join(', ')}{' '}
-                  • SEAT: {formatSeats(selectedTicket)}
+                  - SEAT: {formatSeats(selectedTicket)}
                 </strong>
               </div>
 
@@ -707,7 +729,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
               <div className="summary-row" style={{ fontSize: '0.78rem', marginBottom: '0.85rem' }}>
                 <span>PRICE:</span>
                 <strong style={{ color: '#111827' }}>
-                  Rs.{Number(selectedTicket.total_amount || 0).toFixed(0)}
+                  Rs.{Number(selectedTicket.total_amount || 0).toFixed(2)}
                 </strong>
               </div>
 

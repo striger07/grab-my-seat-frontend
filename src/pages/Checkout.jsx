@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useParams, useLocation, useNavigate, Link } from 'react-router-dom';
-import { Clock, Info, X, CheckCircle2, Ticket, ArrowLeft } from 'lucide-react';
+import { Clock, Info, X, CheckCircle2, Ticket, ArrowLeft, ShieldAlert } from 'lucide-react';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import { useCity } from '../context/CityContext';
@@ -143,7 +143,6 @@ export default function Checkout() {
           localStorage.setItem(storageKey, stId);
         }
 
-        // If booking was already cancelled/released/expired, leave checkout immediately
         const statusUpper = String(data?.status || '').toUpperCase();
         const remaining = data?.locked_until
           ? Math.floor((new Date(data.locked_until).getTime() - Date.now()) / 1000)
@@ -268,7 +267,6 @@ export default function Checkout() {
       return;
     }
 
-    // If we pushed the checkout guard state, go back 2 steps so both guard & checkout entries are bypassed
     if (guardPushedRef.current && window.history.length > 2) {
       guardPushedRef.current = false;
       window.history.go(-2);
@@ -296,6 +294,17 @@ export default function Checkout() {
       setReleasing(false);
       setShowCancelModal(false);
       returnToSeatMap();
+    }
+  };
+
+  const fillDemoDetails = () => {
+    if (activeTab === 'CARD') {
+      setCardName(user?.full_name || 'Test User');
+      setCardNumber('4111 1111 1111 1111');
+      setCardExpiry('12/29');
+      setCardCvv('123');
+    } else if (activeTab === 'UPI') {
+      setUpiId('demo.user@okaxis');
     }
   };
 
@@ -566,7 +575,7 @@ export default function Checkout() {
           style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem 1rem', fontSize: '0.82rem', fontWeight: 600 }}
         >
           <Info size={16} color="#6b7280" />
-          <span>Terms and conditions</span>
+          <span>Simulated Checkout Demo • No real payment is charged</span>
         </div>
 
         <button
@@ -639,7 +648,7 @@ export default function Checkout() {
         <div className="modal-backdrop" onClick={() => setPayModalOpen(false)}>
           <div className="payment-modal-box" onClick={(e) => e.stopPropagation()}>
             <div className="payment-modal-header">
-              <span>Payment options</span>
+              <span>Simulated Payment Options (Demo)</span>
               <button
                 type="button"
                 onClick={() => setPayModalOpen(false)}
@@ -649,6 +658,43 @@ export default function Checkout() {
               </button>
             </div>
 
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.5rem',
+                padding: '0.55rem 1rem',
+                backgroundColor: '#fffbeb',
+                borderBottom: '1px solid #fde68a',
+                color: '#92400e',
+                fontSize: '0.75rem',
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+                <ShieldAlert size={14} />
+                Portfolio demo only — do not enter real card or banking credentials.
+              </span>
+              {activeTab !== 'NETBANKING' && (
+                <button
+                  type="button"
+                  onClick={fillDemoDetails}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: '#e93578',
+                    fontWeight: 700,
+                    fontSize: '0.74rem',
+                    cursor: 'pointer',
+                    textDecoration: 'underline',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  Fill Test Data
+                </button>
+              )}
+            </div>
+
             <div className="payment-modal-body">
               <div className="payment-tabs-col">
                 <button
@@ -656,7 +702,7 @@ export default function Checkout() {
                   className={`payment-tab-btn ${activeTab === 'CARD' ? 'active' : ''}`}
                   onClick={() => setActiveTab('CARD')}
                 >
-                  Add Credit and Debit card
+                  Simulated Card
                 </button>
                 <button
                   type="button"
@@ -670,7 +716,7 @@ export default function Checkout() {
                   className={`payment-tab-btn ${activeTab === 'UPI' ? 'active' : ''}`}
                   onClick={() => setActiveTab('UPI')}
                 >
-                  Add UPI ID
+                  Test UPI ID
                 </button>
               </div>
 
@@ -678,7 +724,7 @@ export default function Checkout() {
                 {activeTab === 'CARD' && (
                   <>
                     <div style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.45rem' }}>
-                      Add Debit/Credit/ATM card
+                      Test Debit/Credit Card (Sandbox)
                     </div>
                     <div className="method-badges">
                       <span className="method-pill">VISA</span>
@@ -693,7 +739,8 @@ export default function Checkout() {
                       <input
                         type="text"
                         className="input"
-                        placeholder="Enter name"
+                        placeholder="Test User"
+                        autoComplete="off"
                         value={cardName}
                         onChange={(e) => setCardName(e.target.value)}
                         required
@@ -702,15 +749,25 @@ export default function Checkout() {
 
                     <div style={{ marginBottom: '0.65rem' }}>
                       <label style={{ display: 'block', fontSize: '0.75rem', marginBottom: '0.25rem' }}>
-                        Card Number
+                        Test Card Number
                       </label>
                       <input
                         type="text"
+                        inputMode="numeric"
                         className="input"
-                        placeholder="Enter number"
+                        placeholder="4111 1111 1111 1111"
+                        autoComplete="off"
                         maxLength={19}
+                        pattern="[0-9\s]{12,19}"
                         value={cardNumber}
-                        onChange={(e) => setCardNumber(e.target.value)}
+                        onChange={(e) =>
+                          setCardNumber(
+                            e.target.value
+                              .replace(/\D/g, '')
+                              .slice(0, 16)
+                              .replace(/(\d{4})(?=\d)/g, '$1 ')
+                          )
+                        }
                         required
                       />
                     </div>
@@ -722,25 +779,36 @@ export default function Checkout() {
                         </label>
                         <input
                           type="text"
+                          inputMode="numeric"
                           className="input"
-                          placeholder="MM/YY"
+                          placeholder="12/29"
+                          autoComplete="off"
                           maxLength={5}
+                          pattern="(0[1-9]|1[0-2])\/\d{2}"
                           value={cardExpiry}
-                          onChange={(e) => setCardExpiry(e.target.value)}
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
+                            setCardExpiry(
+                              digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits
+                            );
+                          }}
                           required
                         />
                       </div>
                       <div>
                         <label style={{ display: 'block', fontSize: '0.75rem', marginBottom: '0.25rem' }}>
-                          CVV
+                          Test CVV
                         </label>
                         <input
                           type="password"
+                          inputMode="numeric"
                           className="input"
-                          placeholder="Enter number"
+                          placeholder="123"
+                          autoComplete="off"
                           maxLength={4}
+                          pattern="\d{3,4}"
                           value={cardCvv}
-                          onChange={(e) => setCardCvv(e.target.value)}
+                          onChange={(e) => setCardCvv(e.target.value.replace(/\D/g, '').slice(0, 4))}
                           required
                         />
                       </div>
@@ -751,7 +819,7 @@ export default function Checkout() {
                 {activeTab === 'NETBANKING' && (
                   <>
                     <div style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.45rem' }}>
-                      Netbanking
+                      Simulated Netbanking
                     </div>
                     <div className="method-badges">
                       <span className="method-pill">Union Bank</span>
@@ -761,7 +829,7 @@ export default function Checkout() {
 
                     <div style={{ marginBottom: '1.25rem' }}>
                       <label style={{ display: 'block', fontSize: '0.75rem', marginBottom: '0.25rem' }}>
-                        Select Bank
+                        Select Demo Bank
                       </label>
                       <select
                         className="input"
@@ -781,7 +849,7 @@ export default function Checkout() {
                 {activeTab === 'UPI' && (
                   <>
                     <div style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.45rem' }}>
-                      Add UPI ID
+                      Test UPI ID (Sandbox)
                     </div>
                     <div className="method-badges">
                       <span className="method-pill">Paytm</span>
@@ -792,12 +860,14 @@ export default function Checkout() {
 
                     <div style={{ marginBottom: '1.25rem' }}>
                       <label style={{ display: 'block', fontSize: '0.75rem', marginBottom: '0.25rem' }}>
-                        Add UPI ID
+                        Demo UPI ID
                       </label>
                       <input
                         type="text"
                         className="input"
-                        placeholder="Enter UPI ID (e.g. name@okaxis)"
+                        placeholder="demo.user@okaxis"
+                        autoComplete="off"
+                        pattern="[\w.\-]+@[\w.\-]+"
                         value={upiId}
                         onChange={(e) => setUpiId(e.target.value)}
                         required
@@ -812,7 +882,7 @@ export default function Checkout() {
                   style={{ width: '100%', padding: '0.7rem' }}
                   disabled={confirming || isExpired}
                 >
-                  {confirming ? 'Processing...' : `Pay Rs.${totalAmount.toFixed(2)}`}
+                  {confirming ? 'Processing...' : `Confirm Demo Payment (Rs.${totalAmount.toFixed(2)})`}
                 </button>
               </form>
             </div>
