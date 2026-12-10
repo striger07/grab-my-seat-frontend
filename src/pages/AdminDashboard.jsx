@@ -15,6 +15,8 @@ import {
   AlertCircle,
   X,
   Image as ImageIcon,
+  ChevronDown,
+  Search,
 } from 'lucide-react';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
@@ -26,6 +28,46 @@ const getTodayDate = () => new Date().toISOString().slice(0, 10);
 
 const LANGUAGE_OPTIONS = ['Hindi', 'English', 'Tamil', 'Telugu', 'Spanish', 'German', 'French'];
 const GENRE_OPTIONS = ['Action', 'Drama', 'Thriller', 'Sci-Fi', 'Comedy', 'Romance', 'Adventure'];
+const STATUS_OPTIONS = ['Active', 'Inactive'];
+
+const INDIAN_STATES_AND_UTS = [
+  'Andaman and Nicobar Islands',
+  'Andhra Pradesh',
+  'Arunachal Pradesh',
+  'Assam',
+  'Bihar',
+  'Chandigarh',
+  'Chhattisgarh',
+  'Dadra and Nagar Haveli and Daman and Diu',
+  'Delhi',
+  'Goa',
+  'Gujarat',
+  'Haryana',
+  'Himachal Pradesh',
+  'Jammu and Kashmir',
+  'Jharkhand',
+  'Karnataka',
+  'Kerala',
+  'Ladakh',
+  'Lakshadweep',
+  'Madhya Pradesh',
+  'Maharashtra',
+  'Manipur',
+  'Meghalaya',
+  'Mizoram',
+  'Nagaland',
+  'Odisha',
+  'Puducherry',
+  'Punjab',
+  'Rajasthan',
+  'Sikkim',
+  'Tamil Nadu',
+  'Telangana',
+  'Tripura',
+  'Uttar Pradesh',
+  'Uttarakhand',
+  'West Bengal',
+];
 
 export default function AdminDashboard() {
   const { user } = useAuth();
@@ -40,6 +82,34 @@ export default function AdminDashboard() {
   const [allShowtimes, setAllShowtimes] = useState([]);
   const [screens, setScreens] = useState([]);
 
+  // Theatre list filters & search inputs (State, City, Theatre Name)
+  const [selectedStateFilter, setSelectedStateFilter] = useState('ALL');
+  const [selectedCityFilter, setSelectedCityFilter] = useState('ALL');
+  const [cityFilterSearch, setCityFilterSearch] = useState('');
+  const [theaterFilterSearch, setTheaterFilterSearch] = useState('');
+
+  // Searchable combobox state for Movie Form (Genre & Language)
+  const [genreSearchQuery, setGenreSearchQuery] = useState('');
+  const [genreDropdownOpen, setGenreDropdownOpen] = useState(false);
+  const [languageSearchQuery, setLanguageSearchQuery] = useState('');
+  const [languageDropdownOpen, setLanguageDropdownOpen] = useState(false);
+  const [movieFormErrors, setMovieFormErrors] = useState({ genres: '', languages: '' });
+
+  // Searchable combobox state for Theatre Form (Theatre Name, City, State & Status)
+  const [theaterNameDropdownOpen, setTheaterNameDropdownOpen] = useState(false);
+  const [citySearchQuery, setCitySearchQuery] = useState('');
+  const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
+  const [stateSearchQuery, setStateSearchQuery] = useState('');
+  const [stateDropdownOpen, setStateDropdownOpen] = useState(false);
+  const [statusSearchQuery, setStatusSearchQuery] = useState('Active');
+  const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
+
+  // Searchable combobox state for Showtime Form (City & Theatre)
+  const [stCitySearchQuery, setStCitySearchQuery] = useState('');
+  const [stCityDropdownOpen, setStCityDropdownOpen] = useState(false);
+  const [stTheaterSearchQuery, setStTheaterSearchQuery] = useState('');
+  const [stTheaterDropdownOpen, setStTheaterDropdownOpen] = useState(false);
+
   // UI controls
   const [loading, setLoading] = useState(false);
   const [openMenuId, setOpenMenuId] = useState(null);
@@ -47,12 +117,15 @@ export default function AdminDashboard() {
   const [confirmModal, setConfirmModal] = useState(null);
   // confirmModal shape: { mode: 'delete' | 'archive', entity: 'movie' | 'theater' | 'showtime', item }
   const [processingConfirm, setProcessingConfirm] = useState(false);
+  const [duplicateMovieTitle, setDuplicateMovieTitle] = useState('');
 
-  // City inline/modal creator state (kept intact!)
+  // City inline/modal creator state + Searchable State Dropdown
   const [showCityModal, setShowCityModal] = useState(false);
   const [cityForm, setCityForm] = useState({ name: '', state: '' });
+  const [modalStateSearchQuery, setModalStateSearchQuery] = useState('');
+  const [modalStateDropdownOpen, setModalStateDropdownOpen] = useState(false);
 
-  // Movie Form State (Add / Edit)
+  // Movie Form State (Add / Edit) — genres & languages start empty
   const [editingMovieId, setEditingMovieId] = useState(null);
   const [movieForm, setMovieForm] = useState({
     title: '',
@@ -60,8 +133,8 @@ export default function AdminDashboard() {
     certificate: 'UA',
     poster_url: '',
     duration_mins: 150,
-    genres: ['Action', 'Drama'],
-    languages: ['Hindi', 'English'],
+    genres: [],
+    languages: [],
     formats: '2D, IMAX',
     section_tag: 'now_showing',
     release_date: getTodayDate(),
@@ -198,10 +271,166 @@ export default function AdminDashboard() {
     return map;
   }, [cities]);
 
+  // Unique normalized states from cities list (for Theatre Filter Bar)
+  const uniqueStates = useMemo(() => {
+    const seen = new Map();
+    cities.forEach((c) => {
+      const raw = String(c.state || '').trim();
+      if (!raw) return;
+      const key = raw.toLowerCase();
+      if (!seen.has(key)) {
+        seen.set(key, raw);
+      }
+    });
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
+  }, [cities]);
+
+  // Searchable Genres & Languages for Add/Edit Movie Form
+  const searchedGenres = useMemo(() => {
+    const q = genreSearchQuery.trim().toLowerCase();
+    return GENRE_OPTIONS.filter(
+      (g) => !movieForm.genres.includes(g) && (!q || g.toLowerCase().includes(q))
+    );
+  }, [genreSearchQuery, movieForm.genres]);
+
+  const searchedLanguages = useMemo(() => {
+    const q = languageSearchQuery.trim().toLowerCase();
+    return LANGUAGE_OPTIONS.filter(
+      (l) => !movieForm.languages.includes(l) && (!q || l.toLowerCase().includes(q))
+    );
+  }, [languageSearchQuery, movieForm.languages]);
+
+  // Searchable States list for Add City Modal (All 36 Indian States & UTs)
+  const searchedModalStates = useMemo(() => {
+    const q = modalStateSearchQuery.trim().toLowerCase();
+    if (!q) return INDIAN_STATES_AND_UTS;
+    return INDIAN_STATES_AND_UTS.filter((st) => st.toLowerCase().includes(q));
+  }, [modalStateSearchQuery]);
+
+  // Filtered cities bar based on selected State + City Search Input
+  const visibleFilterCities = useMemo(() => {
+    const q = cityFilterSearch.trim().toLowerCase();
+    return cities.filter((c) => {
+      const matchesState =
+        selectedStateFilter === 'ALL' ||
+        String(c.state || '').trim().toLowerCase() === selectedStateFilter.toLowerCase();
+      const matchesSearch =
+        !q ||
+        String(c.name || '').toLowerCase().includes(q) ||
+        String(c.state || '').toLowerCase().includes(q);
+      return matchesState && matchesSearch;
+    });
+  }, [cities, selectedStateFilter, cityFilterSearch]);
+
+  // Filtered theatres based on selected State, City, City Search, and Theatre Search
+  const filteredTheaters = useMemo(() => {
+    const cityQ = cityFilterSearch.trim().toLowerCase();
+    const theaterQ = theaterFilterSearch.trim().toLowerCase();
+
+    return theaters.filter((t) => {
+      const matchedCity =
+        cityMap[String(t.city_id)] ||
+        cities.find(
+          (c) =>
+            String(c.name || '').trim().toLowerCase() ===
+            String(t.city_name || '').trim().toLowerCase()
+        );
+
+      const theaterState = String(t.state || matchedCity?.state || '')
+        .trim()
+        .toLowerCase();
+      const theaterCityName = String(t.city_name || matchedCity?.name || '')
+        .trim()
+        .toLowerCase();
+      const theaterCityId = String(t.city_id || matchedCity?.id || '');
+      const theaterName = String(t.name || '').trim().toLowerCase();
+      const theaterAddress = String(t.address || '').trim().toLowerCase();
+
+      const matchesState =
+        selectedStateFilter === 'ALL' ||
+        theaterState === selectedStateFilter.toLowerCase();
+
+      const matchesCity =
+        selectedCityFilter === 'ALL' || theaterCityId === String(selectedCityFilter);
+
+      const matchesCitySearch =
+        !cityQ || theaterCityName.includes(cityQ) || theaterState.includes(cityQ);
+
+      const matchesTheaterSearch =
+        !theaterQ || theaterName.includes(theaterQ) || theaterAddress.includes(theaterQ);
+
+      return matchesState && matchesCity && matchesCitySearch && matchesTheaterSearch;
+    });
+  }, [
+    theaters,
+    cityMap,
+    cities,
+    selectedStateFilter,
+    selectedCityFilter,
+    cityFilterSearch,
+    theaterFilterSearch,
+  ]);
+
+  // Searchable dropdown filtered options for Add/Edit Theatre form
+  const searchedTheaterNames = useMemo(() => {
+    const q = String(theaterForm.name || '').trim().toLowerCase();
+    const seen = new Set();
+    return theaters.filter((t) => {
+      const name = String(t.name || '').trim();
+      const key = name.toLowerCase();
+      if (!name || seen.has(key)) return false;
+      seen.add(key);
+      return !q || key.includes(q);
+    });
+  }, [theaters, theaterForm.name]);
+
+  const searchedCities = useMemo(() => {
+    const q = citySearchQuery.trim().toLowerCase();
+    if (!q) return cities;
+    return cities.filter(
+      (c) =>
+        String(c.name || '').toLowerCase().includes(q) ||
+        String(c.state || '').toLowerCase().includes(q)
+    );
+  }, [cities, citySearchQuery]);
+
+  const searchedFormStates = useMemo(() => {
+    const q = stateSearchQuery.trim().toLowerCase();
+    if (!q) return uniqueStates;
+    return uniqueStates.filter((st) => st.toLowerCase().includes(q));
+  }, [uniqueStates, stateSearchQuery]);
+
+  const searchedStatuses = useMemo(() => {
+    const q = statusSearchQuery.trim().toLowerCase();
+    if (!q) return STATUS_OPTIONS;
+    return STATUS_OPTIONS.filter((s) => s.toLowerCase().includes(q));
+  }, [statusSearchQuery]);
+
+  // Searchable dropdown filtered options for Add Showtime form
   const filteredShowtimeTheaters = useMemo(() => {
     if (!showtimeForm.city_id) return theaters;
     return theaters.filter((t) => String(t.city_id) === String(showtimeForm.city_id));
   }, [theaters, showtimeForm.city_id]);
+
+  const searchedShowtimeCities = useMemo(() => {
+    const q = stCitySearchQuery.trim().toLowerCase();
+    if (!q) return cities;
+    return cities.filter(
+      (c) =>
+        String(c.name || '').toLowerCase().includes(q) ||
+        String(c.state || '').toLowerCase().includes(q)
+    );
+  }, [cities, stCitySearchQuery]);
+
+  const searchedShowtimeTheaters = useMemo(() => {
+    const q = stTheaterSearchQuery.trim().toLowerCase();
+    if (!q) return filteredShowtimeTheaters;
+    return filteredShowtimeTheaters.filter(
+      (t) =>
+        String(t.name || '').toLowerCase().includes(q) ||
+        String(t.address || '').toLowerCase().includes(q)
+    );
+  }, [filteredShowtimeTheaters, stTheaterSearchQuery]);
 
   // Group showtimes by movie + theater for the Figma Schedule Showtimes cards
   const groupedShowtimeCards = useMemo(() => {
@@ -251,6 +480,14 @@ export default function AdminDashboard() {
     setOpenMenuId(null);
   };
 
+  const openCityCreatorModal = () => {
+    const defaultState = selectedStateFilter !== 'ALL' ? selectedStateFilter : '';
+    setCityForm({ name: '', state: defaultState });
+    setModalStateSearchQuery(defaultState);
+    setModalStateDropdownOpen(false);
+    setShowCityModal(true);
+  };
+
   const openAddMovieForm = () => {
     setEditingMovieId(null);
     setMovieForm({
@@ -259,12 +496,17 @@ export default function AdminDashboard() {
       certificate: 'UA',
       poster_url: '',
       duration_mins: 150,
-      genres: ['Action', 'Drama'],
-      languages: ['Hindi', 'English'],
+      genres: [],
+      languages: [],
       formats: '2D, IMAX',
       section_tag: 'now_showing',
       release_date: getTodayDate(),
     });
+    setGenreSearchQuery('');
+    setLanguageSearchQuery('');
+    setGenreDropdownOpen(false);
+    setLanguageDropdownOpen(false);
+    setMovieFormErrors({ genres: '', languages: '' });
     setSubView('form');
   };
 
@@ -276,37 +518,64 @@ export default function AdminDashboard() {
       certificate: movie.certificate || 'UA',
       poster_url: movie.poster_url || '',
       duration_mins: movie.duration_mins || 150,
-      genres: Array.isArray(movie.genres) && movie.genres.length > 0 ? movie.genres : ['Drama'],
-      languages:
-        Array.isArray(movie.languages) && movie.languages.length > 0 ? movie.languages : ['Hindi'],
+      genres: Array.isArray(movie.genres) ? movie.genres : [],
+      languages: Array.isArray(movie.languages) ? movie.languages : [],
       formats: Array.isArray(movie.formats) ? movie.formats.join(', ') : '2D',
       section_tag: movie.section_tag || 'now_showing',
       release_date: movie.release_date ? String(movie.release_date).slice(0, 10) : getTodayDate(),
     });
+    setGenreSearchQuery('');
+    setLanguageSearchQuery('');
+    setGenreDropdownOpen(false);
+    setLanguageDropdownOpen(false);
+    setMovieFormErrors({ genres: '', languages: '' });
     setSubView('form');
   };
 
   const openAddTheaterForm = () => {
     setEditingTheaterId(null);
+    const defaultCity =
+      selectedCityFilter !== 'ALL'
+        ? cityMap[String(selectedCityFilter)]
+        : visibleFilterCities.length === 1
+        ? visibleFilterCities[0]
+        : null;
+
     setTheaterForm({
-      city_id: '',
+      city_id: defaultCity ? String(defaultCity.id) : '',
       name: '',
       address: '',
       logo_url: '',
       status: 'Active',
     });
+    setCitySearchQuery(defaultCity ? defaultCity.name : '');
+    setStateSearchQuery(defaultCity?.state || '');
+    setStatusSearchQuery('Active');
+    setTheaterNameDropdownOpen(false);
+    setCityDropdownOpen(false);
+    setStateDropdownOpen(false);
+    setStatusDropdownOpen(false);
     setSubView('form');
   };
 
   const openEditTheaterForm = (theater) => {
     setEditingTheaterId(theater.id);
+    const matchedCity = cityMap[String(theater.city_id)];
+    const initialStatus = theater.status || 'Active';
     setTheaterForm({
       city_id: String(theater.city_id || ''),
       name: theater.name || '',
       address: theater.address || '',
       logo_url: theater.logo_url || '',
-      status: 'Active',
+      status: initialStatus,
     });
+    setCitySearchQuery(matchedCity?.name || '');
+    setStateSearchQuery(matchedCity?.state || '');
+    setStatusSearchQuery(initialStatus);
+    setTheaterNameDropdownOpen(false);
+    setCityDropdownOpen(false);
+    setStateDropdownOpen(false);
+    setStatusDropdownOpen(false);
     setSubView('form');
   };
 
@@ -330,6 +599,10 @@ export default function AdminDashboard() {
       slotTime: '18:00',
       queuedSlots: [],
     });
+    setStCitySearchQuery('');
+    setStTheaterSearchQuery('');
+    setStCityDropdownOpen(false);
+    setStTheaterDropdownOpen(false);
     setScreens([]);
     setSubView('form');
   };
@@ -337,6 +610,31 @@ export default function AdminDashboard() {
   // --- CRUD Handlers ---
   const handleSaveMovie = async (e) => {
     e.preventDefault();
+
+    const trimmedTitle = movieForm.title.trim();
+
+    // Check if a movie with the same title already exists
+    const duplicateMovie = movies.find(
+      (m) =>
+        String(m.title || '').trim().toLowerCase() === trimmedTitle.toLowerCase() &&
+        (!editingMovieId || String(m.id) !== String(editingMovieId))
+    );
+    if (duplicateMovie) {
+      setDuplicateMovieTitle(duplicateMovie.title || trimmedTitle);
+      showToast('error', `This movie "${duplicateMovie.title || trimmedTitle}" already exists!`);
+      return;
+    }
+
+    const nextErrors = {
+      genres: movieForm.genres.length === 0 ? 'Genre is required' : '',
+      languages: movieForm.languages.length === 0 ? 'Language is required' : '',
+    };
+    setMovieFormErrors(nextErrors);
+
+    if (nextErrors.genres || nextErrors.languages) {
+      return;
+    }
+
     setLoading(true);
     try {
       const splitCSV = (str) =>
@@ -346,18 +644,18 @@ export default function AdminDashboard() {
           .filter(Boolean);
 
       const payload = {
-        title: movieForm.title.trim(),
+        title: trimmedTitle,
         description: movieForm.description.trim(),
         certificate: movieForm.certificate,
         poster_url:
           movieForm.poster_url.trim() ||
           `https://placehold.co/500x750/111827/e93578?text=${encodeURIComponent(
-            movieForm.title.trim()
+            trimmedTitle
           )}`,
         rating: 0,
         duration_mins: Number(movieForm.duration_mins),
-        genres: movieForm.genres.length > 0 ? movieForm.genres : ['Drama'],
-        languages: movieForm.languages.length > 0 ? movieForm.languages : ['Hindi'],
+        genres: movieForm.genres,
+        languages: movieForm.languages,
         formats: splitCSV(movieForm.formats),
         section_tag: movieForm.section_tag,
         release_date: movieForm.release_date,
@@ -376,7 +674,10 @@ export default function AdminDashboard() {
       fetchCatalog();
     } catch (err) {
       const status = err.response?.status;
-      if (editingMovieId && (status === 404 || status === 405)) {
+      if (status === 409) {
+        setDuplicateMovieTitle(trimmedTitle);
+        showToast('error', `This movie "${trimmedTitle}" already exists!`);
+      } else if (editingMovieId && (status === 404 || status === 405)) {
         showToast('error', 'PUT /movies/:id route is missing on your Go backend.');
       } else {
         showToast('error', err.response?.data?.error || 'Failed to save movie');
@@ -389,10 +690,17 @@ export default function AdminDashboard() {
   const handleCreateCity = async (e) => {
     e.preventDefault();
     const trimmedName = cityForm.name.trim();
-    const trimmedState = cityForm.state.trim();
+    const matchedValidState = INDIAN_STATES_AND_UTS.find(
+      (st) => st.toLowerCase() === String(cityForm.state || '').trim().toLowerCase()
+    );
 
-    if (!trimmedName || !trimmedState) {
-      showToast('error', 'Please enter both city name and state.');
+    if (!trimmedName) {
+      showToast('error', 'Please enter a city name.');
+      return;
+    }
+
+    if (!matchedValidState) {
+      showToast('error', 'Please select a valid State / Union Territory from the dropdown.');
       return;
     }
 
@@ -408,10 +716,11 @@ export default function AdminDashboard() {
     try {
       await api.post('/cities', {
         name: trimmedName,
-        state: trimmedState,
+        state: matchedValidState,
       });
-      showToast('success', `City "${trimmedName}" has been successfully added!`);
+      showToast('success', `City "${trimmedName}" (${matchedValidState}) has been added!`);
       setCityForm({ name: '', state: '' });
+      setModalStateSearchQuery('');
       setShowCityModal(false);
       fetchCatalog();
       refreshCities();
@@ -425,7 +734,7 @@ export default function AdminDashboard() {
   const handleSaveTheater = async (e) => {
     e.preventDefault();
     if (!theaterForm.city_id) {
-      showToast('error', 'Please select a city first.');
+      showToast('error', 'City not found. Please select a valid city from the list.');
       return;
     }
     setLoading(true);
@@ -496,8 +805,8 @@ export default function AdminDashboard() {
 
   const handleSaveShowtimes = async (e) => {
     e.preventDefault();
-    if (!showtimeForm.movie_id || !showtimeForm.screen_id || !showtimeForm.date) {
-      showToast('error', 'Please select a movie, theatre, screen, and date.');
+    if (!showtimeForm.movie_id || !showtimeForm.theater_id || !showtimeForm.screen_id || !showtimeForm.date) {
+      showToast('error', 'Please select a valid movie, theatre, screen, and date.');
       return;
     }
 
@@ -548,7 +857,6 @@ export default function AdminDashboard() {
         showToast('success', 'Theatre has been successfully deleted!');
         fetchCatalog();
       } else if (entity === 'showtime') {
-        // Archive all active slots in the selected card (removes from active booking + marks archived in UI)
         const slotsToArchive = item.slots || [item];
         for (const sl of slotsToArchive) {
           await api.delete(`/showtimes/${sl.id}`).catch(() => null);
@@ -578,11 +886,33 @@ export default function AdminDashboard() {
     return { label: 'Now Showing', cls: 'now-showing' };
   };
 
+  const resetAllTheaterFilters = () => {
+    setSelectedStateFilter('ALL');
+    setSelectedCityFilter('ALL');
+    setCityFilterSearch('');
+    setTheaterFilterSearch('');
+  };
+
   const selectedCityObj = cityMap[String(theaterForm.city_id)];
+  const hasActiveFilter =
+    selectedStateFilter !== 'ALL' ||
+    selectedCityFilter !== 'ALL' ||
+    cityFilterSearch.trim() !== '' ||
+    theaterFilterSearch.trim() !== '';
+
+  const emptyResultHeading = useMemo(() => {
+    if (cityFilterSearch.trim() && visibleFilterCities.length === 0) {
+      return `City "${cityFilterSearch.trim()}" not found`;
+    }
+    if (theaterFilterSearch.trim()) {
+      return `Theatre "${theaterFilterSearch.trim()}" not found`;
+    }
+    return 'Theatre not found';
+  }, [cityFilterSearch, visibleFilterCities.length, theaterFilterSearch]);
 
   return (
     <div>
-      {/* Top-Center Green Snackbar Toast (Matches Figma) */}
+      {/* Top-Center Green Snackbar Toast */}
       {snackbar.text && (
         <div className={`figma-snackbar ${snackbar.type === 'error' ? 'error' : 'success'}`}>
           {snackbar.type === 'error' ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
@@ -740,7 +1070,7 @@ export default function AdminDashboard() {
           </>
         )}
 
-        {/* ADD / EDIT MOVIE FORM (Matches Figma Basic Info Screen) */}
+        {/* ADD / EDIT MOVIE FORM */}
         {activeTab === 'movies' && subView === 'form' && (
           <>
             <div className="breadcrumb">
@@ -783,80 +1113,266 @@ export default function AdminDashboard() {
               </div>
 
               <div className="figma-form-grid-2">
-                <div className="floating-field">
+                {/* Searchable Genre Multi-Select Combobox */}
+                <div className="floating-field" style={{ position: 'relative' }}>
                   <label>Genre</label>
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val && !movieForm.genres.includes(val)) {
-                        setMovieForm({ ...movieForm, genres: [...movieForm.genres, val] });
-                      }
-                    }}
-                  >
-                    <option value="">Add Genre...</option>
-                    {GENRE_OPTIONS.map((g) => (
-                      <option key={g} value={g}>
-                        {g}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="removable-chips-wrap">
-                    {movieForm.genres.map((g) => (
-                      <span key={g} className="removable-chip">
-                        {g}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setMovieForm({
-                              ...movieForm,
-                              genres: movieForm.genres.filter((x) => x !== g),
-                            })
-                          }
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      placeholder="Search genre (e.g. Action, Sci-Fi)..."
+                      style={{
+                        paddingRight: '2.2rem',
+                        borderColor: movieFormErrors.genres ? '#dc2626' : undefined,
+                      }}
+                      value={genreSearchQuery}
+                      onFocus={() => setGenreDropdownOpen(true)}
+                      onBlur={() => setTimeout(() => setGenreDropdownOpen(false), 150)}
+                      onChange={(e) => {
+                        setGenreSearchQuery(e.target.value);
+                        setGenreDropdownOpen(true);
+                      }}
+                    />
+                    <ChevronDown
+                      size={16}
+                      color="#6b7280"
+                      style={{
+                        position: 'absolute',
+                        right: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        pointerEvents: 'none',
+                      }}
+                    />
                   </div>
+
+                  {genreDropdownOpen && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: '100%',
+                        left: 0,
+                        right: 0,
+                        zIndex: 30,
+                        marginTop: '4px',
+                        maxHeight: '190px',
+                        overflowY: 'auto',
+                        backgroundColor: '#fff',
+                        border: '1px solid #e5e7eb',
+                        borderRadius: '10px',
+                        boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
+                      }}
+                    >
+                      {searchedGenres.length === 0 ? (
+                        <div
+                          style={{
+                            padding: '0.65rem 0.85rem',
+                            fontSize: '0.82rem',
+                            color: '#dc2626',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {genreSearchQuery.trim()
+                            ? 'Genre not found'
+                            : 'All genres selected'}
+                        </div>
+                      ) : (
+                        searchedGenres.map((g) => (
+                          <button
+                            key={g}
+                            type="button"
+                            onMouseDown={() => {
+                              setMovieForm((prev) => ({
+                                ...prev,
+                                genres: [...prev.genres, g],
+                              }));
+                              setMovieFormErrors((prev) => ({ ...prev, genres: '' }));
+                              setGenreSearchQuery('');
+                              setGenreDropdownOpen(false);
+                            }}
+                            style={{
+                              width: '100%',
+                              textAlign: 'left',
+                              padding: '0.6rem 0.85rem',
+                              border: 'none',
+                              borderBottom: '1px solid #f3f4f6',
+                              backgroundColor: '#fff',
+                              color: '#111827',
+                              fontWeight: 500,
+                              fontSize: '0.84rem',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {g}
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {movieForm.genres.length > 0 && (
+                    <div className="removable-chips-wrap">
+                      {movieForm.genres.map((g) => (
+                        <span key={g} className="removable-chip">
+                          {g}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMovieForm({
+                                ...movieForm,
+                                genres: movieForm.genres.filter((x) => x !== g),
+                              })
+                            }
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {movieFormErrors.genres && (
+                    <div
+                      style={{
+                        color: '#dc2626',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        marginTop: '0.35rem',
+                      }}
+                    >
+                      {movieFormErrors.genres}
+                    </div>
+                  )}
                 </div>
 
-                <div className="floating-field">
+                {/* Searchable Language(s) Multi-Select Combobox */}
+                <div className="floating-field" style={{ position: 'relative' }}>
                   <label>Language(s)</label>
-                  <select
-                    value=""
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val && !movieForm.languages.includes(val)) {
-                        setMovieForm({ ...movieForm, languages: [...movieForm.languages, val] });
-                      }
-                    }}
-                  >
-                    <option value="">Add Language...</option>
-                    {LANGUAGE_OPTIONS.map((l) => (
-                      <option key={l} value={l}>
-                        {l}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="removable-chips-wrap">
-                    {movieForm.languages.map((lang) => (
-                      <span key={lang} className="removable-chip">
-                        {lang}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setMovieForm({
-                              ...movieForm,
-                              languages: movieForm.languages.filter((x) => x !== lang),
-                            })
-                          }
-                        >
-                          ×
-                        </button>
-                      </span>
-                    ))}
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      placeholder="Search language (e.g. Hindi, Tamil)..."
+                      style={{
+                        paddingRight: '2.2rem',
+                        borderColor: movieFormErrors.languages ? '#dc2626' : undefined,
+                      }}
+                      value={languageSearchQuery}
+                      onFocus={() => setLanguageDropdownOpen(true)}
+                      onBlur={() => setTimeout(() => setLanguageDropdownOpen(false), 150)}
+                      onChange={(e) => {
+                        setLanguageSearchQuery(e.target.value);
+                        setLanguageDropdownOpen(true);
+                      }}
+                    />
+                    <ChevronDown
+                      size={16}
+                      color="#6b7280"
+                      style={{
+                        position: 'absolute',
+                        right: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        pointerEvents: 'none',
+                      }}
+                    />
                   </div>
+
+                  {languageDropdownOpen && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: '100%',
+                        left: 0,
+                        right: 0,
+                        zIndex: 30,
+                        marginTop: '4px',
+                        maxHeight: '190px',
+                        overflowY: 'auto',
+                        backgroundColor: '#fff',
+                        border: '1px solid #e5e7eb',
+                        borderRadius: '10px',
+                        boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
+                      }}
+                    >
+                      {searchedLanguages.length === 0 ? (
+                        <div
+                          style={{
+                            padding: '0.65rem 0.85rem',
+                            fontSize: '0.82rem',
+                            color: '#dc2626',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {languageSearchQuery.trim()
+                            ? 'Language not found'
+                            : 'All languages selected'}
+                        </div>
+                      ) : (
+                        searchedLanguages.map((lang) => (
+                          <button
+                            key={lang}
+                            type="button"
+                            onMouseDown={() => {
+                              setMovieForm((prev) => ({
+                                ...prev,
+                                languages: [...prev.languages, lang],
+                              }));
+                              setMovieFormErrors((prev) => ({ ...prev, languages: '' }));
+                              setLanguageSearchQuery('');
+                              setLanguageDropdownOpen(false);
+                            }}
+                            style={{
+                              width: '100%',
+                              textAlign: 'left',
+                              padding: '0.6rem 0.85rem',
+                              border: 'none',
+                              borderBottom: '1px solid #f3f4f6',
+                              backgroundColor: '#fff',
+                              color: '#111827',
+                              fontWeight: 500,
+                              fontSize: '0.84rem',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {lang}
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {movieForm.languages.length > 0 && (
+                    <div className="removable-chips-wrap">
+                      {movieForm.languages.map((lang) => (
+                        <span key={lang} className="removable-chip">
+                          {lang}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMovieForm({
+                                ...movieForm,
+                                languages: movieForm.languages.filter((x) => x !== lang),
+                              })
+                            }
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {movieFormErrors.languages && (
+                    <div
+                      style={{
+                        color: '#dc2626',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        marginTop: '0.35rem',
+                      }}
+                    >
+                      {movieFormErrors.languages}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -984,7 +1500,7 @@ export default function AdminDashboard() {
                 <button
                   type="button"
                   className="btn btn-outline btn-sm"
-                  onClick={() => setShowCityModal(true)}
+                  onClick={openCityCreatorModal}
                 >
                   + Add City ({cities.length})
                 </button>
@@ -994,19 +1510,241 @@ export default function AdminDashboard() {
               </div>
             </div>
 
-            {/* Active Cities Strip (Keeps City management visible and accessible) */}
+            {/* Live Search Inputs + State & City Filter Bar */}
             {cities.length > 0 && (
-              <div className="cities-strip-bar">
-                <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#6b7280' }}>
-                  Active Cities:
-                </span>
-                {cities.map((c) => (
-                  <span key={c.id} className="city-badge-chip">
-                    <Building2 size={13} color="#e93578" />
-                    {c.name}
-                    {c.state ? `, ${c.state}` : ''}
+              <div
+                className="cities-strip-bar"
+                style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.75rem' }}
+              >
+                {/* Row 1: Search City & Search Theatre Inputs */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                    gap: '0.65rem',
+                    width: '100%',
+                  }}
+                >
+                  {/* Search City Input */}
+                  <div style={{ position: 'relative' }}>
+                    <Search
+                      size={15}
+                      color="#9ca3af"
+                      style={{
+                        position: 'absolute',
+                        left: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="Search city (e.g. Delhi, Mumbai)..."
+                      value={cityFilterSearch}
+                      onChange={(e) => {
+                        setCityFilterSearch(e.target.value);
+                        if (selectedCityFilter !== 'ALL') {
+                          setSelectedCityFilter('ALL');
+                        }
+                      }}
+                      style={{
+                        paddingLeft: '2.1rem',
+                        paddingRight: cityFilterSearch ? '2rem' : '0.75rem',
+                        fontSize: '0.84rem',
+                      }}
+                    />
+                    {cityFilterSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setCityFilterSearch('')}
+                        aria-label="Clear city search"
+                        style={{
+                          position: 'absolute',
+                          right: '0.65rem',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          background: 'none',
+                          border: 'none',
+                          color: '#6b7280',
+                          cursor: 'pointer',
+                          fontSize: '1rem',
+                          lineHeight: 1,
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Search Theatre Input */}
+                  <div style={{ position: 'relative' }}>
+                    <Search
+                      size={15}
+                      color="#9ca3af"
+                      style={{
+                        position: 'absolute',
+                        left: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="Search theatre (e.g. PVR, INOX, Cinepolis)..."
+                      value={theaterFilterSearch}
+                      onChange={(e) => setTheaterFilterSearch(e.target.value)}
+                      style={{
+                        paddingLeft: '2.1rem',
+                        paddingRight: theaterFilterSearch ? '2rem' : '0.75rem',
+                        fontSize: '0.84rem',
+                      }}
+                    />
+                    {theaterFilterSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setTheaterFilterSearch('')}
+                        aria-label="Clear theatre search"
+                        style={{
+                          position: 'absolute',
+                          right: '0.65rem',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          background: 'none',
+                          border: 'none',
+                          color: '#6b7280',
+                          cursor: 'pointer',
+                          fontSize: '1rem',
+                          lineHeight: 1,
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Row 2: State Filter Pills */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    flexWrap: 'wrap',
+                    width: '100%',
+                  }}
+                >
+                  <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#6b7280' }}>
+                    Filter by State:
                   </span>
-                ))}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedStateFilter('ALL');
+                      setSelectedCityFilter('ALL');
+                    }}
+                    className="city-badge-chip"
+                    style={{
+                      cursor: 'pointer',
+                      borderColor: selectedStateFilter === 'ALL' ? '#e93578' : '#e5e7eb',
+                      backgroundColor: selectedStateFilter === 'ALL' ? '#e93578' : '#fff',
+                      color: selectedStateFilter === 'ALL' ? '#fff' : '#111827',
+                    }}
+                  >
+                    All States ({theaters.length})
+                  </button>
+
+                  {uniqueStates.map((st) => {
+                    const isStateActive = selectedStateFilter === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => {
+                          setSelectedStateFilter(isStateActive ? 'ALL' : st);
+                          setSelectedCityFilter('ALL');
+                        }}
+                        className="city-badge-chip"
+                        style={{
+                          cursor: 'pointer',
+                          borderColor: isStateActive ? '#e93578' : '#e5e7eb',
+                          backgroundColor: isStateActive ? '#e93578' : '#fff',
+                          color: isStateActive ? '#fff' : '#111827',
+                        }}
+                      >
+                        {st}
+                      </button>
+                    );
+                  })}
+
+                  {hasActiveFilter && (
+                    <button
+                      type="button"
+                      onClick={resetAllTheaterFilters}
+                      style={{
+                        marginLeft: 'auto',
+                        background: 'none',
+                        border: 'none',
+                        color: '#e93578',
+                        fontSize: '0.78rem',
+                        fontWeight: 700,
+                        textDecoration: 'underline',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Clear All Filters
+                    </button>
+                  )}
+                </div>
+
+                {/* Row 3: Clickable Active Cities Pills */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#6b7280' }}>
+                    Active Cities:
+                  </span>
+
+                  {visibleFilterCities.length === 0 ? (
+                    <span style={{ fontSize: '0.8rem', color: '#dc2626', fontWeight: 600 }}>
+                      City not found
+                    </span>
+                  ) : (
+                    visibleFilterCities.map((c) => {
+                      const isCityActive = String(selectedCityFilter) === String(c.id);
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() =>
+                            setSelectedCityFilter(isCityActive ? 'ALL' : String(c.id))
+                          }
+                          className="city-badge-chip"
+                          style={{
+                            cursor: 'pointer',
+                            borderColor: isCityActive ? '#e93578' : '#e5e7eb',
+                            backgroundColor: isCityActive ? '#fdf2f8' : '#fff',
+                            color: isCityActive ? '#e93578' : '#111827',
+                            fontWeight: isCityActive ? 700 : 500,
+                          }}
+                        >
+                          <Building2 size={13} color="#e93578" />
+                          {c.name}
+                          {c.state ? `, ${c.state}` : ''}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             )}
 
@@ -1021,9 +1759,29 @@ export default function AdminDashboard() {
                   + Add New Theatre
                 </button>
               </div>
+            ) : filteredTheaters.length === 0 ? (
+              <div className="admin-empty-box">
+                <Building2 size={34} color="#e93578" style={{ marginBottom: '0.5rem' }} />
+                <h3>{emptyResultHeading}</h3>
+                <p style={{ color: '#6b7280', fontSize: '0.86rem', margin: '0.3rem 0 1rem' }}>
+                  Try searching another city or theatre name, or clear your current filters.
+                </p>
+                <div style={{ display: 'flex', gap: '0.65rem', justifyContent: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={resetAllTheaterFilters}
+                  >
+                    Show All Theatres
+                  </button>
+                  <button type="button" className="btn btn-pink btn-sm" onClick={openAddTheaterForm}>
+                    + Add New Theatre
+                  </button>
+                </div>
+              </div>
             ) : (
               <div className="admin-card-list">
-                {theaters.map((t) => {
+                {filteredTheaters.map((t) => {
                   const city = cityMap[String(t.city_id)];
                   const theaterShows = allShowtimes.filter(
                     (s) =>
@@ -1075,6 +1833,7 @@ export default function AdminDashboard() {
                             <span>
                               {t.address}
                               {city ? `, ${city.name}` : ''}
+                              {city?.state ? ` (${city.state})` : ''}
                             </span>
                           </div>
 
@@ -1144,7 +1903,7 @@ export default function AdminDashboard() {
           </>
         )}
 
-        {/* ADD / EDIT THEATRE FORM (Matches Figma Add New Theatre) */}
+        {/* ADD / EDIT THEATRE FORM (With Searchable Theatre Name, City, State & Status Comboboxes) */}
         {activeTab === 'theaters' && subView === 'form' && (
           <>
             <div className="breadcrumb">
@@ -1166,15 +1925,103 @@ export default function AdminDashboard() {
             <form onSubmit={handleSaveTheater} className="figma-form-container">
               <h2 className="figma-form-heading">Basic Info</h2>
 
-              <div className="floating-field">
+              {/* Searchable Theatre Name Combobox */}
+              <div className="floating-field" style={{ position: 'relative' }}>
                 <label>Theatre Name</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Cinepolis"
-                  value={theaterForm.name}
-                  onChange={(e) => setTheaterForm({ ...theaterForm, name: e.target.value })}
-                />
+                <div style={{ position: 'relative' }}>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Search or enter theatre (e.g. PVR, INOX, Cinepolis)..."
+                    style={{ paddingRight: '2.2rem' }}
+                    value={theaterForm.name}
+                    onFocus={() => setTheaterNameDropdownOpen(true)}
+                    onBlur={() => setTimeout(() => setTheaterNameDropdownOpen(false), 150)}
+                    onChange={(e) => {
+                      setTheaterForm({ ...theaterForm, name: e.target.value });
+                      setTheaterNameDropdownOpen(true);
+                    }}
+                  />
+                  <ChevronDown
+                    size={16}
+                    color="#6b7280"
+                    style={{
+                      position: 'absolute',
+                      right: '0.75rem',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                </div>
+
+                {theaterNameDropdownOpen && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '100%',
+                      left: 0,
+                      right: 0,
+                      zIndex: 30,
+                      marginTop: '4px',
+                      maxHeight: '200px',
+                      overflowY: 'auto',
+                      backgroundColor: '#fff',
+                      border: '1px solid #e5e7eb',
+                      borderRadius: '10px',
+                      boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
+                    }}
+                  >
+                    {searchedTheaterNames.length === 0 ? (
+                      <div
+                        style={{
+                          padding: '0.65rem 0.85rem',
+                          fontSize: '0.82rem',
+                          color: '#dc2626',
+                          fontWeight: 600,
+                        }}
+                      >
+                        Theatre not found
+                        {theaterForm.name.trim()
+                          ? ` — will add "${theaterForm.name.trim()}" as new`
+                          : ''}
+                      </div>
+                    ) : (
+                      searchedTheaterNames.map((t) => (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onMouseDown={() => {
+                            setTheaterForm((prev) => ({ ...prev, name: t.name }));
+                            setTheaterNameDropdownOpen(false);
+                          }}
+                          style={{
+                            width: '100%',
+                            textAlign: 'left',
+                            padding: '0.6rem 0.85rem',
+                            border: 'none',
+                            borderBottom: '1px solid #f3f4f6',
+                            backgroundColor: '#fff',
+                            color: '#111827',
+                            fontWeight: 500,
+                            fontSize: '0.84rem',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                          }}
+                        >
+                          <span>{t.name}</span>
+                          {cityMap[String(t.city_id)]?.name && (
+                            <span style={{ fontSize: '0.75rem', color: '#6b7280' }}>
+                              {cityMap[String(t.city_id)].name}
+                            </span>
+                          )}
+                        </button>
+                      ))
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="floating-field">
@@ -1189,43 +2036,319 @@ export default function AdminDashboard() {
               </div>
 
               <div className="figma-form-grid-2">
-                <div className="floating-field">
+                {/* Searchable City Dropdown */}
+                <div className="floating-field" style={{ position: 'relative' }}>
                   <label>City</label>
-                  <select
-                    required
-                    value={theaterForm.city_id}
-                    onChange={(e) => setTheaterForm({ ...theaterForm, city_id: e.target.value })}
-                  >
-                    <option value="">Select City</option>
-                    {cities.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Search city (e.g. Delhi, Mumbai)..."
+                      style={{ paddingRight: '2.2rem' }}
+                      value={citySearchQuery}
+                      onFocus={() => setCityDropdownOpen(true)}
+                      onBlur={() => setTimeout(() => setCityDropdownOpen(false), 150)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCitySearchQuery(val);
+                        setCityDropdownOpen(true);
+
+                        const exactMatch = cities.find(
+                          (c) => String(c.name || '').trim().toLowerCase() === val.trim().toLowerCase()
+                        );
+                        setTheaterForm((prev) => ({
+                          ...prev,
+                          city_id: exactMatch ? String(exactMatch.id) : '',
+                        }));
+                        if (exactMatch) {
+                          setStateSearchQuery(exactMatch.state || '');
+                        }
+                      }}
+                    />
+                    <ChevronDown
+                      size={16}
+                      color="#6b7280"
+                      style={{
+                        position: 'absolute',
+                        right: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                  </div>
+
+                  {cityDropdownOpen && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: '100%',
+                        left: 0,
+                        right: 0,
+                        zIndex: 30,
+                        marginTop: '4px',
+                        maxHeight: '210px',
+                        overflowY: 'auto',
+                        backgroundColor: '#fff',
+                        border: '1px solid #e5e7eb',
+                        borderRadius: '10px',
+                        boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
+                      }}
+                    >
+                      {searchedCities.length === 0 ? (
+                        <div
+                          style={{
+                            padding: '0.65rem 0.85rem',
+                            fontSize: '0.82rem',
+                            color: '#dc2626',
+                            fontWeight: 600,
+                          }}
+                        >
+                          City not found
+                        </div>
+                      ) : (
+                        searchedCities.map((c) => {
+                          const isSelected = String(theaterForm.city_id) === String(c.id);
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onMouseDown={() => {
+                                setTheaterForm((prev) => ({ ...prev, city_id: String(c.id) }));
+                                setCitySearchQuery(c.name);
+                                setStateSearchQuery(c.state || '');
+                                setCityDropdownOpen(false);
+                              }}
+                              style={{
+                                width: '100%',
+                                textAlign: 'left',
+                                padding: '0.6rem 0.85rem',
+                                border: 'none',
+                                borderBottom: '1px solid #f3f4f6',
+                                backgroundColor: isSelected ? '#fdf2f8' : '#fff',
+                                color: isSelected ? '#e93578' : '#111827',
+                                fontWeight: isSelected ? 700 : 500,
+                                fontSize: '0.84rem',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                              }}
+                            >
+                              <span>{c.name}</span>
+                              {c.state && (
+                                <span style={{ fontSize: '0.75rem', color: '#6b7280' }}>
+                                  {c.state}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div className="floating-field">
+                {/* Searchable State + Auto-filled from City */}
+                <div className="floating-field" style={{ position: 'relative' }}>
                   <label>State</label>
-                  <input
-                    type="text"
-                    readOnly
-                    placeholder="Auto-filled from City"
-                    value={selectedCityObj?.state || ''}
-                  />
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      placeholder="Search state or auto-filled from City..."
+                      style={{ paddingRight: '2.2rem' }}
+                      value={selectedCityObj?.state || stateSearchQuery}
+                      onFocus={() => setStateDropdownOpen(true)}
+                      onBlur={() => setTimeout(() => setStateDropdownOpen(false), 150)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setStateSearchQuery(val);
+                        setStateDropdownOpen(true);
+                        if (
+                          selectedCityObj &&
+                          String(selectedCityObj.state || '').toLowerCase() !==
+                            val.trim().toLowerCase()
+                        ) {
+                          setTheaterForm((prev) => ({ ...prev, city_id: '' }));
+                        }
+                      }}
+                    />
+                    <ChevronDown
+                      size={16}
+                      color="#6b7280"
+                      style={{
+                        position: 'absolute',
+                        right: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                  </div>
+
+                  {stateDropdownOpen && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: '100%',
+                        left: 0,
+                        right: 0,
+                        zIndex: 30,
+                        marginTop: '4px',
+                        maxHeight: '210px',
+                        overflowY: 'auto',
+                        backgroundColor: '#fff',
+                        border: '1px solid #e5e7eb',
+                        borderRadius: '10px',
+                        boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
+                      }}
+                    >
+                      {searchedFormStates.length === 0 ? (
+                        <div
+                          style={{
+                            padding: '0.65rem 0.85rem',
+                            fontSize: '0.82rem',
+                            color: '#dc2626',
+                            fontWeight: 600,
+                          }}
+                        >
+                          State not found
+                        </div>
+                      ) : (
+                        searchedFormStates.map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onMouseDown={() => {
+                              setStateSearchQuery(st);
+                              setCitySearchQuery(st);
+                              setCityDropdownOpen(true);
+                              setStateDropdownOpen(false);
+                            }}
+                            style={{
+                              width: '100%',
+                              textAlign: 'left',
+                              padding: '0.6rem 0.85rem',
+                              border: 'none',
+                              borderBottom: '1px solid #f3f4f6',
+                              backgroundColor: '#fff',
+                              color: '#111827',
+                              fontWeight: 500,
+                              fontSize: '0.84rem',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {st}
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
               <div className="figma-form-grid-2">
-                <div className="floating-field">
+                {/* Searchable Status Dropdown */}
+                <div className="floating-field" style={{ position: 'relative' }}>
                   <label>Status</label>
-                  <select
-                    value={theaterForm.status}
-                    onChange={(e) => setTheaterForm({ ...theaterForm, status: e.target.value })}
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Inactive">Inactive</option>
-                  </select>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Search status..."
+                      style={{ paddingRight: '2.2rem' }}
+                      value={statusSearchQuery}
+                      onFocus={() => setStatusDropdownOpen(true)}
+                      onBlur={() => {
+                        setTimeout(() => {
+                          setStatusDropdownOpen(false);
+                          setStatusSearchQuery(theaterForm.status || 'Active');
+                        }, 150);
+                      }}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setStatusSearchQuery(val);
+                        setStatusDropdownOpen(true);
+
+                        const exactStatus = STATUS_OPTIONS.find(
+                          (s) => s.toLowerCase() === val.trim().toLowerCase()
+                        );
+                        if (exactStatus) {
+                          setTheaterForm((prev) => ({ ...prev, status: exactStatus }));
+                        }
+                      }}
+                    />
+                    <ChevronDown
+                      size={16}
+                      color="#6b7280"
+                      style={{
+                        position: 'absolute',
+                        right: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                  </div>
+
+                  {statusDropdownOpen && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: '100%',
+                        left: 0,
+                        right: 0,
+                        zIndex: 30,
+                        marginTop: '4px',
+                        backgroundColor: '#fff',
+                        border: '1px solid #e5e7eb',
+                        borderRadius: '10px',
+                        boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
+                      }}
+                    >
+                      {searchedStatuses.length === 0 ? (
+                        <div
+                          style={{
+                            padding: '0.65rem 0.85rem',
+                            fontSize: '0.82rem',
+                            color: '#dc2626',
+                            fontWeight: 600,
+                          }}
+                        >
+                          Status not found
+                        </div>
+                      ) : (
+                        searchedStatuses.map((st) => {
+                          const isSelected = theaterForm.status === st;
+                          return (
+                            <button
+                              key={st}
+                              type="button"
+                              onMouseDown={() => {
+                                setTheaterForm((prev) => ({ ...prev, status: st }));
+                                setStatusSearchQuery(st);
+                                setStatusDropdownOpen(false);
+                              }}
+                              style={{
+                                width: '100%',
+                                textAlign: 'left',
+                                padding: '0.6rem 0.85rem',
+                                border: 'none',
+                                borderBottom: '1px solid #f3f4f6',
+                                backgroundColor: isSelected ? '#fdf2f8' : '#fff',
+                                color: isSelected ? '#e93578' : '#111827',
+                                fontWeight: isSelected ? 700 : 500,
+                                fontSize: '0.84rem',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {st}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <div className="floating-field">
@@ -1501,7 +2624,7 @@ export default function AdminDashboard() {
           </>
         )}
 
-        {/* ADD NEW SHOWTIME FORM (Matches Figma Add New Showtime) */}
+        {/* ADD NEW SHOWTIME FORM (With Searchable City & Theatre Comboboxes) */}
         {activeTab === 'showtimes' && subView === 'form' && (
           <>
             <div className="breadcrumb">
@@ -1538,50 +2661,239 @@ export default function AdminDashboard() {
               </div>
 
               <div className="figma-form-grid-2">
-                <div className="floating-field">
+                {/* Searchable City Combobox for Showtime */}
+                <div className="floating-field" style={{ position: 'relative' }}>
                   <label>City</label>
-                  <select
-                    value={showtimeForm.city_id}
-                    onChange={(e) => {
-                      setShowtimeForm({
-                        ...showtimeForm,
-                        city_id: e.target.value,
-                        theater_id: '',
-                        screen_id: '',
-                      });
-                      setScreens([]);
-                    }}
-                  >
-                    <option value="">All Cities</option>
-                    {cities.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      placeholder="Search city (e.g. Delhi, Mumbai)..."
+                      style={{ paddingRight: '2.2rem' }}
+                      value={stCitySearchQuery}
+                      onFocus={() => setStCityDropdownOpen(true)}
+                      onBlur={() => setTimeout(() => setStCityDropdownOpen(false), 150)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setStCitySearchQuery(val);
+                        setStCityDropdownOpen(true);
+
+                        const exactMatch = cities.find(
+                          (c) => String(c.name || '').trim().toLowerCase() === val.trim().toLowerCase()
+                        );
+                        setShowtimeForm((prev) => ({
+                          ...prev,
+                          city_id: exactMatch ? String(exactMatch.id) : '',
+                          theater_id: '',
+                          screen_id: '',
+                        }));
+                        setStTheaterSearchQuery('');
+                        setScreens([]);
+                      }}
+                    />
+                    <ChevronDown
+                      size={16}
+                      color="#6b7280"
+                      style={{
+                        position: 'absolute',
+                        right: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                  </div>
+
+                  {stCityDropdownOpen && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: '100%',
+                        left: 0,
+                        right: 0,
+                        zIndex: 30,
+                        marginTop: '4px',
+                        maxHeight: '210px',
+                        overflowY: 'auto',
+                        backgroundColor: '#fff',
+                        border: '1px solid #e5e7eb',
+                        borderRadius: '10px',
+                        boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
+                      }}
+                    >
+                      {searchedShowtimeCities.length === 0 ? (
+                        <div
+                          style={{
+                            padding: '0.65rem 0.85rem',
+                            fontSize: '0.82rem',
+                            color: '#dc2626',
+                            fontWeight: 600,
+                          }}
+                        >
+                          City not found
+                        </div>
+                      ) : (
+                        searchedShowtimeCities.map((c) => {
+                          const isSelected = String(showtimeForm.city_id) === String(c.id);
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onMouseDown={() => {
+                                setShowtimeForm((prev) => ({
+                                  ...prev,
+                                  city_id: String(c.id),
+                                  theater_id: '',
+                                  screen_id: '',
+                                }));
+                                setStCitySearchQuery(c.name);
+                                setStTheaterSearchQuery('');
+                                setScreens([]);
+                                setStCityDropdownOpen(false);
+                              }}
+                              style={{
+                                width: '100%',
+                                textAlign: 'left',
+                                padding: '0.6rem 0.85rem',
+                                border: 'none',
+                                borderBottom: '1px solid #f3f4f6',
+                                backgroundColor: isSelected ? '#fdf2f8' : '#fff',
+                                color: isSelected ? '#e93578' : '#111827',
+                                fontWeight: isSelected ? 700 : 500,
+                                fontSize: '0.84rem',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                              }}
+                            >
+                              <span>{c.name}</span>
+                              {c.state && (
+                                <span style={{ fontSize: '0.75rem', color: '#6b7280' }}>
+                                  {c.state}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div className="floating-field">
+                {/* Searchable Theatre Combobox for Showtime */}
+                <div className="floating-field" style={{ position: 'relative' }}>
                   <label>Theatre</label>
-                  <select
-                    required
-                    value={showtimeForm.theater_id}
-                    onChange={(e) => {
-                      setShowtimeForm({
-                        ...showtimeForm,
-                        theater_id: e.target.value,
-                        screen_id: '',
-                      });
-                      setScreens([]);
-                    }}
-                  >
-                    <option value="">Select Theatre</option>
-                    {filteredShowtimeTheaters.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Search theatre (e.g. PVR, INOX)..."
+                      style={{ paddingRight: '2.2rem' }}
+                      value={stTheaterSearchQuery}
+                      onFocus={() => setStTheaterDropdownOpen(true)}
+                      onBlur={() => setTimeout(() => setStTheaterDropdownOpen(false), 150)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setStTheaterSearchQuery(val);
+                        setStTheaterDropdownOpen(true);
+
+                        const exactTheater = filteredShowtimeTheaters.find(
+                          (t) => String(t.name || '').trim().toLowerCase() === val.trim().toLowerCase()
+                        );
+                        setShowtimeForm((prev) => ({
+                          ...prev,
+                          theater_id: exactTheater ? String(exactTheater.id) : '',
+                          screen_id: '',
+                        }));
+                        if (!exactTheater) {
+                          setScreens([]);
+                        }
+                      }}
+                    />
+                    <ChevronDown
+                      size={16}
+                      color="#6b7280"
+                      style={{
+                        position: 'absolute',
+                        right: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                  </div>
+
+                  {stTheaterDropdownOpen && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: '100%',
+                        left: 0,
+                        right: 0,
+                        zIndex: 30,
+                        marginTop: '4px',
+                        maxHeight: '210px',
+                        overflowY: 'auto',
+                        backgroundColor: '#fff',
+                        border: '1px solid #e5e7eb',
+                        borderRadius: '10px',
+                        boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
+                      }}
+                    >
+                      {searchedShowtimeTheaters.length === 0 ? (
+                        <div
+                          style={{
+                            padding: '0.65rem 0.85rem',
+                            fontSize: '0.82rem',
+                            color: '#dc2626',
+                            fontWeight: 600,
+                          }}
+                        >
+                          Theatre not found
+                        </div>
+                      ) : (
+                        searchedShowtimeTheaters.map((t) => {
+                          const isSelected = String(showtimeForm.theater_id) === String(t.id);
+                          const tCity = cityMap[String(t.city_id)];
+                          return (
+                            <button
+                              key={t.id}
+                              type="button"
+                              onMouseDown={() => {
+                                setShowtimeForm((prev) => ({
+                                  ...prev,
+                                  theater_id: String(t.id),
+                                  screen_id: '',
+                                }));
+                                setStTheaterSearchQuery(t.name);
+                                setStTheaterDropdownOpen(false);
+                              }}
+                              style={{
+                                width: '100%',
+                                textAlign: 'left',
+                                padding: '0.6rem 0.85rem',
+                                border: 'none',
+                                borderBottom: '1px solid #f3f4f6',
+                                backgroundColor: isSelected ? '#fdf2f8' : '#fff',
+                                color: isSelected ? '#e93578' : '#111827',
+                                fontWeight: isSelected ? 700 : 500,
+                                fontSize: '0.84rem',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                              }}
+                            >
+                              <span>{t.name}</span>
+                              {tCity?.name && (
+                                <span style={{ fontSize: '0.75rem', color: '#6b7280' }}>
+                                  {tCity.name}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1612,7 +2924,7 @@ export default function AdminDashboard() {
                 </div>
               </div>
 
-              {/* Nested Add Showtime Slot Card (Matches Figma) */}
+              {/* Nested Add Showtime Slot Card */}
               <div className="nested-showtime-card">
                 <h3 style={{ fontSize: '0.92rem', fontWeight: 700, marginBottom: '0.9rem' }}>
                   Add Showtime
@@ -1729,7 +3041,7 @@ export default function AdminDashboard() {
       </div>
 
       {/* =================================================================== */}
-      {/* ADD CITY MODAL (Preserves City Management Workflow)                 */}
+      {/* ADD CITY MODAL (With Searchable Indian States & UTs Dropdown)       */}
       {/* =================================================================== */}
       {showCityModal && (
         <div className="modal-backdrop" onClick={() => setShowCityModal(false)}>
@@ -1747,6 +3059,107 @@ export default function AdminDashboard() {
             </h3>
 
             <form onSubmit={handleCreateCity}>
+              {/* Searchable State / UT Combobox */}
+              <div className="floating-field" style={{ position: 'relative' }}>
+                <label>State / Union Territory</label>
+                <div style={{ position: 'relative' }}>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Search state (e.g. Uttar Pradesh, Delhi)..."
+                    style={{ paddingRight: '2.2rem' }}
+                    value={modalStateSearchQuery}
+                    onFocus={() => setModalStateDropdownOpen(true)}
+                    onBlur={() => setTimeout(() => setModalStateDropdownOpen(false), 150)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setModalStateSearchQuery(val);
+                      setModalStateDropdownOpen(true);
+
+                      const exactState = INDIAN_STATES_AND_UTS.find(
+                        (st) => st.toLowerCase() === val.trim().toLowerCase()
+                      );
+                      setCityForm((prev) => ({
+                        ...prev,
+                        state: exactState || '',
+                      }));
+                    }}
+                  />
+                  <ChevronDown
+                    size={16}
+                    color="#6b7280"
+                    style={{
+                      position: 'absolute',
+                      right: '0.75rem',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                </div>
+
+                {modalStateDropdownOpen && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '100%',
+                      left: 0,
+                      right: 0,
+                      zIndex: 40,
+                      marginTop: '4px',
+                      maxHeight: '200px',
+                      overflowY: 'auto',
+                      backgroundColor: '#fff',
+                      border: '1px solid #e5e7eb',
+                      borderRadius: '10px',
+                      boxShadow: '0 10px 25px rgba(0, 0, 0, 0.1)',
+                    }}
+                  >
+                    {searchedModalStates.length === 0 ? (
+                      <div
+                        style={{
+                          padding: '0.65rem 0.85rem',
+                          fontSize: '0.82rem',
+                          color: '#dc2626',
+                          fontWeight: 600,
+                        }}
+                      >
+                        State not found
+                      </div>
+                    ) : (
+                      searchedModalStates.map((st) => {
+                        const isSelected = cityForm.state === st;
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            onMouseDown={() => {
+                              setCityForm((prev) => ({ ...prev, state: st }));
+                              setModalStateSearchQuery(st);
+                              setModalStateDropdownOpen(false);
+                            }}
+                            style={{
+                              width: '100%',
+                              textAlign: 'left',
+                              padding: '0.6rem 0.85rem',
+                              border: 'none',
+                              borderBottom: '1px solid #f3f4f6',
+                              backgroundColor: isSelected ? '#fdf2f8' : '#fff',
+                              color: isSelected ? '#e93578' : '#111827',
+                              fontWeight: isSelected ? 700 : 500,
+                              fontSize: '0.84rem',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {st}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="floating-field">
                 <label>City Name</label>
                 <input
@@ -1755,17 +3168,6 @@ export default function AdminDashboard() {
                   placeholder="Noida"
                   value={cityForm.name}
                   onChange={(e) => setCityForm({ ...cityForm, name: e.target.value })}
-                />
-              </div>
-
-              <div className="floating-field">
-                <label>State</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Uttar Pradesh"
-                  value={cityForm.state}
-                  onChange={(e) => setCityForm({ ...cityForm, state: e.target.value })}
                 />
               </div>
 
@@ -1782,6 +3184,42 @@ export default function AdminDashboard() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* DUPLICATE MOVIE POPUP MODAL                                         */}
+      {/* =================================================================== */}
+      {duplicateMovieTitle && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setDuplicateMovieTitle('')}
+        >
+          <div
+            className="modal-card figma-confirm-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <AlertCircle size={38} color="#e93578" style={{ margin: '0 auto 0.6rem' }} />
+            <h3 className="figma-confirm-title">Movie Already Exists</h3>
+
+            <p className="figma-confirm-body">
+              This movie <strong>"{duplicateMovieTitle}"</strong> already exists in your catalog.
+            </p>
+
+            <div
+              className="figma-confirm-actions"
+              style={{ display: 'flex', justifyContent: 'center' }}
+            >
+              <button
+                type="button"
+                className="btn btn-pink"
+                style={{ minWidth: '140px' }}
+                onClick={() => setDuplicateMovieTitle('')}
+              >
+                OK
+              </button>
+            </div>
           </div>
         </div>
       )}

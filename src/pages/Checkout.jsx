@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useParams, useLocation, useNavigate, Link } from 'react-router-dom';
 import { Clock, Info, X, CheckCircle2, Ticket, ArrowLeft } from 'lucide-react';
 import api from '../api/axios';
@@ -21,6 +21,8 @@ export default function Checkout() {
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [releasing, setReleasing] = useState(false);
   const allowLeaveRef = useRef(false);
+  const releasedRef = useRef(false);
+  const guardPushedRef = useRef(false);
   const pendingRedirectRef = useRef(null);
 
   // Payment modal state ('CARD' | 'NETBANKING' | 'UPI')
@@ -37,10 +39,21 @@ export default function Checkout() {
   const [confirmedData, setConfirmedData] = useState(null);
   const [error, setError] = useState('');
 
-  const resolvedShowtimeId =
-    navState.showtimeId || showtime?.id || booking?.showtime_id || null;
+  const storageKey = bookingId ? `checkout_showtime_${bookingId}` : null;
 
-  // Seat lock countdown from showtime_seats.locked_until
+  const resolvedShowtimeId =
+    navState.showtimeId ||
+    showtime?.id ||
+    booking?.showtime_id ||
+    (storageKey ? localStorage.getItem(storageKey) : null) ||
+    null;
+
+  useEffect(() => {
+    if (storageKey && resolvedShowtimeId) {
+      localStorage.setItem(storageKey, resolvedShowtimeId);
+    }
+  }, [storageKey, resolvedShowtimeId]);
+
   const initialSeconds = useMemo(() => {
     const expiryRaw = navState.lockedUntil || navState.booking?.locked_until;
     if (expiryRaw) {
@@ -51,6 +64,57 @@ export default function Checkout() {
   }, [navState.lockedUntil, navState.booking?.locked_until]);
 
   const [secondsLeft, setSecondsLeft] = useState(initialSeconds);
+  const isExpired = secondsLeft <= 0 && !confirmedData;
+
+  const redirectToSeatMapOrFallback = useCallback(
+    (fallbackShowtimeId) => {
+      allowLeaveRef.current = true;
+      const targetShowtimeId =
+        fallbackShowtimeId ||
+        resolvedShowtimeId ||
+        (storageKey ? localStorage.getItem(storageKey) : null);
+
+      if (storageKey) {
+        localStorage.removeItem(storageKey);
+      }
+
+      if (targetShowtimeId) {
+        navigate(`/showtimes/${targetShowtimeId}/seats`, { replace: true });
+      } else {
+        navigate('/', { replace: true });
+      }
+    },
+    [resolvedShowtimeId, storageKey, navigate]
+  );
+
+  // Single idempotent keepalive release helper so seats are NEVER left orphaned
+  const fireKeepaliveRelease = useCallback(() => {
+    if (!bookingId || releasedRef.current || confirmedData) return;
+    releasedRef.current = true;
+
+    const baseUrl = (api.defaults.baseURL || '').replace(/\/$/, '');
+    const authHeader =
+      api.defaults.headers?.common?.Authorization ||
+      api.defaults.headers?.Authorization ||
+      (() => {
+        const t =
+          localStorage.getItem('token') ||
+          localStorage.getItem('authToken') ||
+          localStorage.getItem('access_token') ||
+          sessionStorage.getItem('token');
+        return t ? `Bearer ${t}` : '';
+      })();
+
+    fetch(`${baseUrl}/bookings/${bookingId}/release`, {
+      method: 'POST',
+      keepalive: true,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authHeader ? { Authorization: authHeader } : {}),
+      },
+      body: JSON.stringify({}),
+    }).catch(() => {});
+  }, [bookingId, confirmedData]);
 
   useEffect(() => {
     if (booking || !bookingId) return;
@@ -58,14 +122,38 @@ export default function Checkout() {
       .get(`/bookings/${bookingId}`)
       .then((res) => {
         const data = res.data?.booking || res.data;
+        const stId = data?.showtime_id;
+        if (stId && storageKey) {
+          localStorage.setItem(storageKey, stId);
+        }
+
+        // If booking was already cancelled/released/expired, leave checkout immediately
+        const statusUpper = String(data?.status || '').toUpperCase();
+        const remaining = data?.locked_until
+          ? Math.floor((new Date(data.locked_until).getTime() - Date.now()) / 1000)
+          : 0;
+
+        if (
+          statusUpper === 'CANCELLED' ||
+          statusUpper === 'RELEASED' ||
+          statusUpper === 'EXPIRED' ||
+          (statusUpper === 'PENDING' && remaining <= 0)
+        ) {
+          releasedRef.current = true;
+          redirectToSeatMapOrFallback(stId);
+          return;
+        }
+
         setBooking(data);
         if (data?.locked_until) {
-          const diff = Math.floor((new Date(data.locked_until).getTime() - Date.now()) / 1000);
-          setSecondsLeft(diff > 0 ? diff : 0);
+          setSecondsLeft(remaining > 0 ? remaining : 0);
         }
       })
-      .catch(() => setError('Could not load booking session. Please re-select your seats.'));
-  }, [booking, bookingId]);
+      .catch(() => {
+        releasedRef.current = true;
+        redirectToSeatMapOrFallback(null);
+      });
+  }, [booking, bookingId, storageKey, redirectToSeatMapOrFallback]);
 
   useEffect(() => {
     if (confirmedData || secondsLeft <= 0) return;
@@ -75,13 +163,14 @@ export default function Checkout() {
     return () => clearInterval(timer);
   }, [confirmedData, secondsLeft]);
 
-  const isExpired = secondsLeft <= 0 && !confirmedData;
-
-  // Intercept browser Back button while booking is active so seats are unblocked cleanly
+  // Intercept browser Back button cleanly
   useEffect(() => {
     if (confirmedData || isExpired) return;
 
-    window.history.pushState({ checkoutGuard: true }, '', window.location.href);
+    if (!guardPushedRef.current) {
+      window.history.pushState({ checkoutGuard: true }, '', window.location.href);
+      guardPushedRef.current = true;
+    }
 
     const handlePopState = () => {
       if (allowLeaveRef.current) return;
@@ -95,6 +184,7 @@ export default function Checkout() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [confirmedData, isExpired]);
 
+  // Intercept in-app <Link> clicks (e.g., Navbar logo, Home breadcrumb)
   useEffect(() => {
     if (confirmedData || isExpired) return;
 
@@ -120,14 +210,57 @@ export default function Checkout() {
     return () => document.removeEventListener('click', handleLinkClick, true);
   }, [confirmedData, isExpired]);
 
+  // Release Redis seat locks if user closes tab/window
+  useEffect(() => {
+    if (confirmedData || isExpired || !bookingId) return;
+
+    const handlePageHide = () => {
+      allowLeaveRef.current = true;
+      fireKeepaliveRelease();
+    };
+
+    window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('beforeunload', handlePageHide);
+
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('beforeunload', handlePageHide);
+    };
+  }, [confirmedData, isExpired, bookingId, fireKeepaliveRelease]);
+
+  // Fallback safety net: if Checkout unmounts without confirming, release lock
+  useEffect(() => {
+    return () => {
+      if (!confirmedData) {
+        fireKeepaliveRelease();
+      }
+    };
+  }, [confirmedData, fireKeepaliveRelease]);
+
   const returnToSeatMap = () => {
     allowLeaveRef.current = true;
+    const savedShowtimeId =
+      resolvedShowtimeId || (storageKey ? localStorage.getItem(storageKey) : null);
+    if (storageKey) {
+      localStorage.removeItem(storageKey);
+    }
     const nextPath = pendingRedirectRef.current;
     pendingRedirectRef.current = null;
+
     if (nextPath) {
       navigate(nextPath, { replace: true });
-    } else if (resolvedShowtimeId) {
-      navigate(`/showtimes/${resolvedShowtimeId}/seats`, { replace: true });
+      return;
+    }
+
+    // If we pushed the checkout guard state, go back 2 steps so both guard & checkout entries are bypassed
+    if (guardPushedRef.current && window.history.length > 2) {
+      guardPushedRef.current = false;
+      window.history.go(-2);
+      return;
+    }
+
+    if (savedShowtimeId) {
+      navigate(`/showtimes/${savedShowtimeId}/seats`, { replace: true });
     } else {
       navigate('/', { replace: true });
     }
@@ -135,6 +268,7 @@ export default function Checkout() {
 
   const handleConfirmCancelTransaction = async () => {
     setReleasing(true);
+    releasedRef.current = true;
     try {
       await api.post(`/bookings/${bookingId}/release`);
     } catch {
@@ -150,7 +284,6 @@ export default function Checkout() {
     secondsLeft % 60
   ).padStart(2, '0')}`;
 
-  // Exact total_amount from bookings table
   const totalAmount = Number(
     booking?.total_amount ??
       navState.totalAmount ??
@@ -177,6 +310,10 @@ export default function Checkout() {
 
       const result = res.data?.booking || res.data || {};
       allowLeaveRef.current = true;
+      releasedRef.current = true;
+      if (storageKey) {
+        localStorage.removeItem(storageKey);
+      }
       setPayModalOpen(false);
       setConfirmedData({
         id: result.id || bookingId,
@@ -369,7 +506,7 @@ export default function Checkout() {
           </div>
         </div>
 
-        {/* Payment Summary Breakdown (Exact bookings.total_amount) */}
+        {/* Payment Summary Breakdown */}
         <h2 style={{ fontSize: '0.92rem', fontWeight: 700, marginBottom: '0.55rem' }}>
           Payment Summary
         </h2>
@@ -390,7 +527,7 @@ export default function Checkout() {
           </div>
         </div>
 
-        {/* Your Details (users.full_name & users.email) */}
+        {/* Your Details */}
         <h2 style={{ fontSize: '0.92rem', fontWeight: 700, marginBottom: '0.55rem' }}>
           Your details
         </h2>

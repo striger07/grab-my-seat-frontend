@@ -1,3 +1,4 @@
+//Navbar.jsx is where your global contexts (AuthContext and CityContext) actually show up on screen for the first time
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Armchair, ChevronDown, User, Building2, X, Ticket, ShieldCheck, LogOut } from 'lucide-react';

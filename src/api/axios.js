@@ -1,6 +1,7 @@
 import axios from 'axios'
+//
 const api=axios.create({
-    baseURL:import.meta.env.VITE_API_BASE_URL, //gets url from env
+    baseURL:import.meta.env.VITE_API_BASE_URL, //gets server url from env
     headers:{
         'Content-Type':'application/json',
     },
@@ -11,7 +12,7 @@ const api=axios.create({
 api.interceptors.request.use(
     (config)=>{
         const token=localStorage.getItem('token');
-        if (token){
+        if (token){ 
             config.headers.Authorization=`Bearer ${token}`;
         }
         return config;

@@ -12,7 +12,7 @@ export default function Home() {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [brokenImages, setBrokenImages] = useState({});
-
+  //fetching movies from the backend api /api/v1/movies and storing them in the movies state
   useEffect(() => {
     setLoading(true);
     api
