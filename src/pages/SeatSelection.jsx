@@ -8,11 +8,12 @@
 //  calls POST /bookings/lock to reserve the seats in Redis,
 //  handles 409 conflicts if someone else grabbed a seat first,
 //  and passes the booking details over to the checkout page.
-import { useState, useEffect, useMemo, useCallback } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { ArrowLeft, Armchair } from 'lucide-react';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
+import { useCity } from '../context/CityContext';
 import AuthModal from '../components/AuthModal';
 
 // our app has three kind of seats namely RECLINER, PREMIUM, and REGULAR.
@@ -49,15 +50,18 @@ const normalizeSeats = (payload) => {
 export default function SeatSelection() {
   const { id } = useParams(); // showtime_id
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useAuth();
+  const { selectedCity } = useCity();
 
-  const [showtime, setShowtime] = useState(null);
+  const [showtime, setShowtime] = useState(location.state?.showtime || null);
   const [seats, setSeats] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [loading, setLoading] = useState(true);
   const [locking, setLocking] = useState(false);
   const [error, setError] = useState('');
   const [authOpen, setAuthOpen] = useState(false);
+  const initialCityIdRef = useRef(selectedCity?.id ?? null);
   //fetchseats loads the showtime details and normalizes the seat list
   const fetchSeats = useCallback(
     (silent = false) => {
@@ -102,6 +106,21 @@ export default function SeatSelection() {
   useEffect(() => {
     fetchSeats(false);
   }, [fetchSeats]);
+
+  useEffect(() => {
+    const currentCityId = selectedCity?.id ?? null;
+    if (initialCityIdRef.current === null && currentCityId !== null) {
+      initialCityIdRef.current = currentCityId;
+      return;
+    }
+    if (
+      initialCityIdRef.current !== null &&
+      currentCityId !== null &&
+      String(initialCityIdRef.current) !== String(currentCityId)
+    ) {
+      navigate('/', { replace: true });
+    }
+  }, [selectedCity?.id, navigate]);
 
   // Poll seat map every 5 seconds so expired Redis locks turn green automatically
   useEffect(() => {
@@ -193,16 +212,7 @@ export default function SeatSelection() {
       tierMap[tier].rows[seat.rowLabel].push(seat);
     });
 
-    const orderedTiers = Object.keys(tierMap).sort((a, b) => {
-      const idxA = TIER_ORDER.indexOf(a);
-      const idxB = TIER_ORDER.indexOf(b);
-      if (idxA === -1 && idxB === -1) return a.localeCompare(b);
-      if (idxA === -1) return 1;
-      if (idxB === -1) return -1;
-      return idxA - idxB;
-    });
-
-    return orderedTiers.map((tierKey) => {
+    const tierGroups = Object.keys(tierMap).map((tierKey) => {
       const group = tierMap[tierKey];
       const sortedRows = Object.keys(group.rows)
         .sort((a, b) => b.localeCompare(a))
@@ -216,6 +226,23 @@ export default function SeatSelection() {
         price: group.price,
         rows: sortedRows,
       };
+    });
+
+    return tierGroups.sort((a, b) => {
+      const topRowA = a.rows[0]?.rowLabel || '';
+      const topRowB = b.rows[0]?.rowLabel || '';
+      if (topRowA && topRowB && topRowA !== topRowB) {
+        return topRowB.localeCompare(topRowA);
+      }
+      if (Number(b.price) !== Number(a.price)) {
+        return Number(b.price) - Number(a.price);
+      }
+      const idxA = TIER_ORDER.indexOf(a.tier);
+      const idxB = TIER_ORDER.indexOf(b.tier);
+      if (idxA === -1 && idxB === -1) return a.tier.localeCompare(b.tier);
+      if (idxA === -1) return 1;
+      if (idxB === -1) return -1;
+      return idxA - idxB;
     });
   }, [seats]);
 
@@ -311,7 +338,13 @@ export default function SeatSelection() {
           <button
             type="button"
             className="btn btn-outline btn-sm"
-            onClick={() => navigate(-1)}
+            onClick={() => {
+              if (window.history.state && window.history.state.idx > 0) {
+                navigate(-1);
+              } else {
+                navigate(showtime?.movie_id ? `/movies/${showtime.movie_id}` : '/', { replace: true });
+              }
+            }}
           >
             <ArrowLeft size={16} /> Back
           </button>

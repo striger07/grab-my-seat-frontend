@@ -69,6 +69,9 @@ const INDIAN_STATES_AND_UTS = [
   'West Bengal',
 ];
 
+const formatTheaterStatusLabel = (rawStatus) =>
+  String(rawStatus || 'ACTIVE').trim().toUpperCase() === 'INACTIVE' ? 'Inactive' : 'Active';
+
 export default function AdminDashboard() {
   const { user } = useAuth();
   const { refreshCities } = useCity();
@@ -95,12 +98,9 @@ export default function AdminDashboard() {
   const [languageDropdownOpen, setLanguageDropdownOpen] = useState(false);
   const [movieFormErrors, setMovieFormErrors] = useState({ genres: '', languages: '' });
 
-  // Searchable combobox state for Theatre Form (Theatre Name, City, State & Status)
-  const [theaterNameDropdownOpen, setTheaterNameDropdownOpen] = useState(false);
+  // Searchable combobox state for Theatre Form (City & Status)
   const [citySearchQuery, setCitySearchQuery] = useState('');
   const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
-  const [stateSearchQuery, setStateSearchQuery] = useState('');
-  const [stateDropdownOpen, setStateDropdownOpen] = useState(false);
   const [statusSearchQuery, setStatusSearchQuery] = useState('Active');
   const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
 
@@ -118,6 +118,7 @@ export default function AdminDashboard() {
   // confirmModal shape: { mode: 'delete' | 'archive', entity: 'movie' | 'theater' | 'showtime', item }
   const [processingConfirm, setProcessingConfirm] = useState(false);
   const [duplicateMovieTitle, setDuplicateMovieTitle] = useState('');
+  const [duplicateTheaterMsg, setDuplicateTheaterMsg] = useState('');
 
   // City inline/modal creator state + Searchable State Dropdown
   const [showCityModal, setShowCityModal] = useState(false);
@@ -154,8 +155,11 @@ export default function AdminDashboard() {
   const [selectedTheaterForScreens, setSelectedTheaterForScreens] = useState(null);
   const [screenForm, setScreenForm] = useState({
     name: 'Audi 1 (IMAX)',
-    rows_count: 10,
-    seats_per_row: 12,
+    tiers: [
+      { label: 'BASIC', rows_count: 4, seats_per_row: 12 },
+      { label: 'PRIME', rows_count: 4, seats_per_row: 12 },
+      { label: 'RECLINER', rows_count: 2, seats_per_row: 10 },
+    ],
   });
 
   // Showtime Form State
@@ -168,6 +172,7 @@ export default function AdminDashboard() {
     language: 'Hindi',
     format: '2D',
     price: 350,
+    tierPrices: {},
     slotTime: '18:00',
     queuedSlots: [],
   });
@@ -261,6 +266,16 @@ export default function AdminDashboard() {
       loadScreensForTheater(showtimeForm.theater_id);
     }
   }, [activeTab, subView, showtimeForm.theater_id, loadScreensForTheater]);
+
+  const selectedScreenObj = useMemo(
+    () => screens.find((sc) => String(sc.id) === String(showtimeForm.screen_id)) || null,
+    [screens, showtimeForm.screen_id]
+  );
+
+  const selectedScreenTiers = useMemo(() => {
+    const raw = selectedScreenObj?.seat_tiers;
+    return Array.isArray(raw) && raw.length > 0 ? raw : [];
+  }, [selectedScreenObj]);
 
   // Derived lookups
   const cityMap = useMemo(() => {
@@ -371,72 +386,91 @@ export default function AdminDashboard() {
     theaterFilterSearch,
   ]);
 
-  // Searchable dropdown filtered options for Add/Edit Theatre form
-  const searchedTheaterNames = useMemo(() => {
-    const q = String(theaterForm.name || '').trim().toLowerCase();
-    const seen = new Set();
-    return theaters.filter((t) => {
-      const name = String(t.name || '').trim();
-      const key = name.toLowerCase();
-      if (!name || seen.has(key)) return false;
-      seen.add(key);
-      return !q || key.includes(q);
-    });
-  }, [theaters, theaterForm.name]);
-
   const searchedCities = useMemo(() => {
     const q = citySearchQuery.trim().toLowerCase();
-    if (!q) return cities;
+    const selectedCityName = String(cityMap[String(theaterForm.city_id)]?.name || '')
+      .trim()
+      .toLowerCase();
+    // If the input matches the currently selected city, show all cities so user can switch freely
+    if (!q || (selectedCityName && q === selectedCityName)) return cities;
     return cities.filter(
       (c) =>
         String(c.name || '').toLowerCase().includes(q) ||
         String(c.state || '').toLowerCase().includes(q)
     );
-  }, [cities, citySearchQuery]);
-
-  const searchedFormStates = useMemo(() => {
-    const q = stateSearchQuery.trim().toLowerCase();
-    if (!q) return uniqueStates;
-    return uniqueStates.filter((st) => st.toLowerCase().includes(q));
-  }, [uniqueStates, stateSearchQuery]);
+  }, [cities, citySearchQuery, theaterForm.city_id, cityMap]);
 
   const searchedStatuses = useMemo(() => {
     const q = statusSearchQuery.trim().toLowerCase();
-    if (!q) return STATUS_OPTIONS;
+    const currentStatus = String(theaterForm.status || '').trim().toLowerCase();
+    if (!q || (currentStatus && q === currentStatus)) return STATUS_OPTIONS;
     return STATUS_OPTIONS.filter((s) => s.toLowerCase().includes(q));
-  }, [statusSearchQuery]);
+  }, [statusSearchQuery, theaterForm.status]);
 
-  // Searchable dropdown filtered options for Add Showtime form
+  // Searchable dropdown filtered options for Add Showtime form (only Active theatres)
   const filteredShowtimeTheaters = useMemo(() => {
-    if (!showtimeForm.city_id) return theaters;
-    return theaters.filter((t) => String(t.city_id) === String(showtimeForm.city_id));
+    return theaters.filter((t) => {
+      const isActive = String(t.status || 'ACTIVE').trim().toUpperCase() === 'ACTIVE';
+      if (!isActive) return false;
+      if (!showtimeForm.city_id) return true;
+      return String(t.city_id) === String(showtimeForm.city_id);
+    });
   }, [theaters, showtimeForm.city_id]);
 
   const searchedShowtimeCities = useMemo(() => {
     const q = stCitySearchQuery.trim().toLowerCase();
-    if (!q) return cities;
+    const selectedStCityName = String(cityMap[String(showtimeForm.city_id)]?.name || '')
+      .trim()
+      .toLowerCase();
+    // Show all cities when opened with an already-selected city so user can switch to another city
+    if (!q || (selectedStCityName && q === selectedStCityName)) return cities;
     return cities.filter(
       (c) =>
         String(c.name || '').toLowerCase().includes(q) ||
         String(c.state || '').toLowerCase().includes(q)
     );
-  }, [cities, stCitySearchQuery]);
+  }, [cities, stCitySearchQuery, showtimeForm.city_id, cityMap]);
 
   const searchedShowtimeTheaters = useMemo(() => {
     const q = stTheaterSearchQuery.trim().toLowerCase();
-    if (!q) return filteredShowtimeTheaters;
+    const selectedStTheaterName = String(
+      filteredShowtimeTheaters.find((t) => String(t.id) === String(showtimeForm.theater_id))?.name || ''
+    )
+      .trim()
+      .toLowerCase();
+    if (!q || (selectedStTheaterName && q === selectedStTheaterName)) {
+      return filteredShowtimeTheaters;
+    }
     return filteredShowtimeTheaters.filter(
       (t) =>
         String(t.name || '').toLowerCase().includes(q) ||
         String(t.address || '').toLowerCase().includes(q)
     );
-  }, [filteredShowtimeTheaters, stTheaterSearchQuery]);
+  }, [filteredShowtimeTheaters, stTheaterSearchQuery, showtimeForm.theater_id]);
 
   // Group showtimes by movie + theater for the Figma Schedule Showtimes cards
   const groupedShowtimeCards = useMemo(() => {
+    const theaterById = {};
+    theaters.forEach((t) => {
+      theaterById[String(t.id)] = t;
+    });
+
     const groups = {};
     allShowtimes.forEach((st) => {
-      const key = `${st.movie_id}_${st.theater_name || st.screen_id}`;
+      const matchedTheater =
+        theaterById[String(st.theater_id)] ||
+        theaters.find(
+          (t) =>
+            String(t.name || '').trim().toLowerCase() ===
+            String(st.theater_name || '').trim().toLowerCase()
+        );
+      const matchedCity = matchedTheater
+        ? cityMap[String(matchedTheater.city_id)]
+        : null;
+      const resolvedCityName =
+        st.city_name || matchedCity?.name || '';
+
+      const key = `${st.movie_id}_${st.theater_id || st.theater_name || st.screen_id}`;
       if (!groups[key]) {
         groups[key] = {
           key,
@@ -444,7 +478,7 @@ export default function AdminDashboard() {
           movie_title: st.movie_title || 'Untitled Movie',
           movie_poster: st.movie_poster || '',
           theater_name: st.theater_name || 'Cinema Hall',
-          city_name: st.city_name || '',
+          city_name: resolvedCityName,
           languages: st.movie_languages || [st.language],
           slots: [],
           allArchived: true,
@@ -456,7 +490,83 @@ export default function AdminDashboard() {
       }
     });
     return Object.values(groups);
-  }, [allShowtimes]);
+  }, [allShowtimes, theaters, cityMap]);
+
+  const BUFFER_MINS = 20;
+
+  const occupiedScreenSlots = useMemo(() => {
+    if (!showtimeForm.screen_id || !showtimeForm.date) return [];
+    return allShowtimes
+      .filter((st) => {
+        if (String(st.screen_id) !== String(showtimeForm.screen_id)) return false;
+        if (String(st.status || 'ACTIVE').toUpperCase() === 'ARCHIVED') return false;
+        const stDate = new Date(st.start_time).toISOString().slice(0, 10);
+        return stDate === showtimeForm.date;
+      })
+      .map((st) => {
+        const stMovie = movies.find((m) => String(m.id) === String(st.movie_id));
+        const stDuration = Number(stMovie?.duration_mins || 150) + BUFFER_MINS;
+        const startMs = new Date(st.start_time).getTime();
+        const endMs = st.end_time
+          ? new Date(st.end_time).getTime()
+          : startMs + stDuration * 60 * 1000;
+        return {
+          id: st.id,
+          movieTitle: st.movie_title || 'Scheduled Movie',
+          startLabel: new Date(startMs).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+          endLabel: new Date(endMs).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+          }),
+        };
+      })
+      .sort((a, b) => a.startLabel.localeCompare(b.startLabel));
+  }, [allShowtimes, movies, showtimeForm.screen_id, showtimeForm.date]);
+
+  const findShowtimeCollision = (screenId, dateStr, timeStr, movieId, queuedList = []) => {
+    const selectedMovie = movies.find((m) => String(m.id) === String(movieId));
+    const durationMins = Number(selectedMovie?.duration_mins || 150) + BUFFER_MINS;
+    const newStart = new Date(`${dateStr}T${timeStr}:00`).getTime();
+    const newEnd = newStart + durationMins * 60 * 1000;
+
+    const existingConflict = allShowtimes.find((st) => {
+      if (String(st.screen_id) !== String(screenId)) return false;
+      if (String(st.status || 'ACTIVE').toUpperCase() === 'ARCHIVED') return false;
+
+      const stMovie = movies.find((m) => String(m.id) === String(st.movie_id));
+      const stDuration = Number(stMovie?.duration_mins || 150) + BUFFER_MINS;
+      const stStart = new Date(st.start_time).getTime();
+      const stEnd = st.end_time
+        ? new Date(st.end_time).getTime()
+        : stStart + stDuration * 60 * 1000;
+
+      return newStart < stEnd && newEnd > stStart;
+    });
+
+    if (existingConflict) {
+      const startFmt = new Date(existingConflict.start_time).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      return `Screen collision: "${existingConflict.movie_title}" is already scheduled at ${startFmt} on this screen.`;
+    }
+
+    const queueConflict = queuedList.find((qSlot) => {
+      if (qSlot === timeStr) return false;
+      const qStart = new Date(`${dateStr}T${qSlot}:00`).getTime();
+      const qEnd = qStart + durationMins * 60 * 1000;
+      return newStart < qEnd && newEnd > qStart;
+    });
+
+    if (queueConflict) {
+      return `Slot ${timeStr} overlaps with queued slot ${queueConflict} (needs ${durationMins} mins incl. 20m buffer).`;
+    }
+
+    return null;
+  };
 
   if (!user || String(user.role).toLowerCase() !== 'admin') {
     return (
@@ -549,11 +659,8 @@ export default function AdminDashboard() {
       status: 'Active',
     });
     setCitySearchQuery(defaultCity ? defaultCity.name : '');
-    setStateSearchQuery(defaultCity?.state || '');
     setStatusSearchQuery('Active');
-    setTheaterNameDropdownOpen(false);
     setCityDropdownOpen(false);
-    setStateDropdownOpen(false);
     setStatusDropdownOpen(false);
     setSubView('form');
   };
@@ -561,7 +668,7 @@ export default function AdminDashboard() {
   const openEditTheaterForm = (theater) => {
     setEditingTheaterId(theater.id);
     const matchedCity = cityMap[String(theater.city_id)];
-    const initialStatus = theater.status || 'Active';
+    const initialStatus = formatTheaterStatusLabel(theater.status);
     setTheaterForm({
       city_id: String(theater.city_id || ''),
       name: theater.name || '',
@@ -570,18 +677,22 @@ export default function AdminDashboard() {
       status: initialStatus,
     });
     setCitySearchQuery(matchedCity?.name || '');
-    setStateSearchQuery(matchedCity?.state || '');
     setStatusSearchQuery(initialStatus);
-    setTheaterNameDropdownOpen(false);
     setCityDropdownOpen(false);
-    setStateDropdownOpen(false);
     setStatusDropdownOpen(false);
     setSubView('form');
   };
 
   const openManageScreens = (theater) => {
     setSelectedTheaterForScreens(theater);
-    setScreenForm({ name: 'Audi 1 (IMAX)', rows_count: 10, seats_per_row: 12 });
+    setScreenForm({
+      name: 'Audi 1 (IMAX)',
+      tiers: [
+        { label: 'BASIC', rows_count: 4, seats_per_row: 12 },
+        { label: 'PRIME', rows_count: 4, seats_per_row: 12 },
+        { label: 'RECLINER', rows_count: 2, seats_per_row: 10 },
+      ],
+    });
     loadScreensForTheater(theater.id);
     setSubView('screens');
   };
@@ -596,6 +707,7 @@ export default function AdminDashboard() {
       language: 'Hindi',
       format: '2D',
       price: 350,
+      tierPrices: {},
       slotTime: '18:00',
       queuedSlots: [],
     });
@@ -737,13 +849,37 @@ export default function AdminDashboard() {
       showToast('error', 'City not found. Please select a valid city from the list.');
       return;
     }
+
+    const trimmedName = theaterForm.name.trim();
+    const trimmedAddress = theaterForm.address.trim();
+
+    const duplicateTheater = theaters.find(
+      (t) =>
+        String(t.city_id) === String(theaterForm.city_id) &&
+        String(t.address || '').trim().toLowerCase() === trimmedAddress.toLowerCase() &&
+        (!editingTheaterId || String(t.id) !== String(editingTheaterId))
+    );
+    if (duplicateTheater) {
+      setDuplicateTheaterMsg(
+        `This theatre already exists at "${trimmedAddress}" (${duplicateTheater.name}).`
+      );
+      showToast('error', 'This theatre already exists!');
+      return;
+    }
+
     setLoading(true);
     try {
+      const normalizedStatus =
+        String(theaterForm.status || 'Active').trim().toUpperCase() === 'INACTIVE'
+          ? 'INACTIVE'
+          : 'ACTIVE';
+
       const payload = {
         city_id: normalizeId(theaterForm.city_id),
-        name: theaterForm.name.trim(),
-        address: theaterForm.address.trim(),
+        name: trimmedName,
+        address: trimmedAddress,
         logo_url: theaterForm.logo_url.trim() || null,
+        status: normalizedStatus,
       };
 
       if (editingTheaterId) {
@@ -759,7 +895,10 @@ export default function AdminDashboard() {
       fetchCatalog();
     } catch (err) {
       const status = err.response?.status;
-      if (editingTheaterId && (status === 404 || status === 405)) {
+      if (status === 409) {
+        setDuplicateTheaterMsg(`This theatre already exists at "${trimmedAddress}".`);
+        showToast('error', err.response?.data?.error || 'This theatre already exists!');
+      } else if (editingTheaterId && (status === 404 || status === 405)) {
         showToast('error', 'PUT /theaters/:id route is missing on your Go backend.');
       } else {
         showToast('error', err.response?.data?.error || 'Failed to save theatre');
@@ -769,21 +908,72 @@ export default function AdminDashboard() {
     }
   };
 
+  const addScreenTierRow = () => {
+    setScreenForm((prev) => ({
+      ...prev,
+      tiers: [...prev.tiers, { label: '', rows_count: 2, seats_per_row: 12 }],
+    }));
+  };
+
+  const updateScreenTierRow = (idx, field, value) => {
+    setScreenForm((prev) => ({
+      ...prev,
+      tiers: prev.tiers.map((t, i) => (i === idx ? { ...t, [field]: value } : t)),
+    }));
+  };
+
+  const removeScreenTierRow = (idx) => {
+    setScreenForm((prev) => ({
+      ...prev,
+      tiers: prev.tiers.length > 1 ? prev.tiers.filter((_, i) => i !== idx) : prev.tiers,
+    }));
+  };
+
+  const totalConfiguredRows = useMemo(
+    () => screenForm.tiers.reduce((sum, t) => sum + Number(t.rows_count || 0), 0),
+    [screenForm.tiers]
+  );
+
+  const totalConfiguredSeats = useMemo(
+    () =>
+      screenForm.tiers.reduce(
+        (sum, t) => sum + Number(t.rows_count || 0) * Number(t.seats_per_row || 0),
+        0
+      ),
+    [screenForm.tiers]
+  );
+
   const handleCreateScreen = async (e) => {
     e.preventDefault();
     if (!selectedTheaterForScreens) return;
+
+    const cleanedTiers = screenForm.tiers.map((t) => ({
+      label: String(t.label || '').trim().toUpperCase(),
+      rows_count: Number(t.rows_count),
+      seats_per_row: Number(t.seats_per_row),
+    }));
+
+    if (cleanedTiers.some((t) => !t.label || t.rows_count < 1 || t.seats_per_row < 1)) {
+      showToast('error', 'Each category needs a label, at least 1 row, and 1 seat per row.');
+      return;
+    }
+
+    if (totalConfiguredRows < 1 || totalConfiguredRows > 26) {
+      showToast('error', 'Total rows across all categories must be between 1 and 26.');
+      return;
+    }
+
     setLoading(true);
     try {
       await api.post(`/theaters/${selectedTheaterForScreens.id}/screens`, {
         name: screenForm.name.trim(),
-        rows_count: Number(screenForm.rows_count),
-        seats_per_row: Number(screenForm.seats_per_row),
+        rows_count: totalConfiguredRows,
+        seats_per_row: cleanedTiers[0].seats_per_row,
+        tiers: cleanedTiers,
       });
       showToast(
         'success',
-        `Screen "${screenForm.name}" created (${
-          Number(screenForm.rows_count) * Number(screenForm.seats_per_row)
-        } seats generated)!`
+        `Screen "${screenForm.name}" created (${totalConfiguredSeats} seats generated)!`
       );
       setScreenForm((prev) => ({ ...prev, name: '' }));
       loadScreensForTheater(selectedTheaterForScreens.id);
@@ -796,7 +986,24 @@ export default function AdminDashboard() {
 
   const addShowtimeSlotToQueue = () => {
     if (!showtimeForm.slotTime) return;
+    if (!showtimeForm.movie_id || !showtimeForm.screen_id || !showtimeForm.date) {
+      showToast('error', 'Please select a movie, screen, and date first.');
+      return;
+    }
     if (showtimeForm.queuedSlots.includes(showtimeForm.slotTime)) return;
+
+    const collisionMsg = findShowtimeCollision(
+      showtimeForm.screen_id,
+      showtimeForm.date,
+      showtimeForm.slotTime,
+      showtimeForm.movie_id,
+      showtimeForm.queuedSlots
+    );
+    if (collisionMsg) {
+      showToast('error', collisionMsg);
+      return;
+    }
+
     setShowtimeForm((prev) => ({
       ...prev,
       queuedSlots: [...prev.queuedSlots, prev.slotTime].sort(),
@@ -818,6 +1025,40 @@ export default function AdminDashboard() {
       return;
     }
 
+    const tierPricesPayload = {};
+    let basePrice = Number(showtimeForm.price || 0);
+
+    if (selectedScreenTiers.length > 0) {
+      const prices = [];
+      for (const tierLabel of selectedScreenTiers) {
+        const val = Number(showtimeForm.tierPrices?.[tierLabel] || 0);
+        if (val <= 0) {
+          showToast('error', `Please enter a valid price for ${tierLabel} seats.`);
+          return;
+        }
+        tierPricesPayload[tierLabel] = val;
+        prices.push(val);
+      }
+      basePrice = Math.min(...prices);
+    } else if (basePrice <= 0) {
+      showToast('error', 'Please enter a valid ticket price.');
+      return;
+    }
+
+    for (const timeStr of timesToCreate) {
+      const collisionMsg = findShowtimeCollision(
+        showtimeForm.screen_id,
+        showtimeForm.date,
+        timeStr,
+        showtimeForm.movie_id,
+        timesToCreate
+      );
+      if (collisionMsg) {
+        showToast('error', collisionMsg);
+        return;
+      }
+    }
+
     setLoading(true);
     try {
       for (const timeStr of timesToCreate) {
@@ -828,7 +1069,8 @@ export default function AdminDashboard() {
           start_time: dt.toISOString(),
           language: showtimeForm.language,
           format: showtimeForm.format,
-          price: Number(showtimeForm.price),
+          price: basePrice,
+          tier_prices: tierPricesPayload,
         });
       }
 
@@ -938,7 +1180,7 @@ export default function AdminDashboard() {
             onClick={() => switchTab('theaters')}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Building2 size={15} /> Theatre &amp; Cities ({theaters.length})
+              <Building2 size={15} /> Theatre & Cities ({theaters.length})
             </span>
           </button>
           <button
@@ -1414,7 +1656,7 @@ export default function AdminDashboard() {
                 </div>
 
                 <div className="floating-field">
-                  <label>Certificate &amp; Formats</label>
+                  <label>Certificate & Formats</label>
                   <div style={{ display: 'flex', gap: '0.5rem' }}>
                     <select
                       style={{ width: '90px' }}
@@ -1783,6 +2025,8 @@ export default function AdminDashboard() {
               <div className="admin-card-list">
                 {filteredTheaters.map((t) => {
                   const city = cityMap[String(t.city_id)];
+                  const statusLabel = formatTheaterStatusLabel(t.status);
+                  const isTheaterActive = statusLabel === 'Active';
                   const theaterShows = allShowtimes.filter(
                     (s) =>
                       String(s.theater_id) === String(t.id) ||
@@ -1809,14 +2053,20 @@ export default function AdminDashboard() {
                             <span className="admin-row-title" style={{ marginBottom: 0 }}>
                               {t.name}
                             </span>
-                            <span className="status-pill now-showing">Active</span>
+                            <span
+                              className={`status-pill ${
+                                isTheaterActive ? 'now-showing' : 'expired'
+                              }`}
+                            >
+                              {statusLabel}
+                            </span>
                             <button
                               type="button"
                               className="meta-count-pill clickable"
                               onClick={() => openManageScreens(t)}
                               title="Configure screens & seats"
                             >
-                              Configure Screens &amp; Seats
+                              Configure Screens & Seats
                             </button>
                           </div>
 
@@ -1845,7 +2095,11 @@ export default function AdminDashboard() {
                                 </span>
                               ))
                             ) : (
-                              <span className="tiny-tag-chip">Ready for showtimes</span>
+                              <span className="tiny-tag-chip">
+                                {isTheaterActive
+                                  ? 'Ready for showtimes'
+                                  : 'Hidden from showtimes (Inactive)'}
+                              </span>
                             )}
                           </div>
                         </div>
@@ -1871,7 +2125,7 @@ export default function AdminDashboard() {
                                 openManageScreens(t);
                               }}
                             >
-                              <Monitor size={14} /> Screens &amp; Seats
+                              <Monitor size={14} /> Screens & Seats
                             </button>
                             <button
                               type="button"
@@ -1903,7 +2157,7 @@ export default function AdminDashboard() {
           </>
         )}
 
-        {/* ADD / EDIT THEATRE FORM (With Searchable Theatre Name, City, State & Status Comboboxes) */}
+        {/* ADD / EDIT THEATRE FORM */}
         {activeTab === 'theaters' && subView === 'form' && (
           <>
             <div className="breadcrumb">
@@ -1925,103 +2179,15 @@ export default function AdminDashboard() {
             <form onSubmit={handleSaveTheater} className="figma-form-container">
               <h2 className="figma-form-heading">Basic Info</h2>
 
-              {/* Searchable Theatre Name Combobox */}
-              <div className="floating-field" style={{ position: 'relative' }}>
+              <div className="floating-field">
                 <label>Theatre Name</label>
-                <div style={{ position: 'relative' }}>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Search or enter theatre (e.g. PVR, INOX, Cinepolis)..."
-                    style={{ paddingRight: '2.2rem' }}
-                    value={theaterForm.name}
-                    onFocus={() => setTheaterNameDropdownOpen(true)}
-                    onBlur={() => setTimeout(() => setTheaterNameDropdownOpen(false), 150)}
-                    onChange={(e) => {
-                      setTheaterForm({ ...theaterForm, name: e.target.value });
-                      setTheaterNameDropdownOpen(true);
-                    }}
-                  />
-                  <ChevronDown
-                    size={16}
-                    color="#6b7280"
-                    style={{
-                      position: 'absolute',
-                      right: '0.75rem',
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      pointerEvents: 'none',
-                    }}
-                  />
-                </div>
-
-                {theaterNameDropdownOpen && (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      top: '100%',
-                      left: 0,
-                      right: 0,
-                      zIndex: 30,
-                      marginTop: '4px',
-                      maxHeight: '200px',
-                      overflowY: 'auto',
-                      backgroundColor: '#fff',
-                      border: '1px solid #e5e7eb',
-                      borderRadius: '10px',
-                      boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
-                    }}
-                  >
-                    {searchedTheaterNames.length === 0 ? (
-                      <div
-                        style={{
-                          padding: '0.65rem 0.85rem',
-                          fontSize: '0.82rem',
-                          color: '#dc2626',
-                          fontWeight: 600,
-                        }}
-                      >
-                        Theatre not found
-                        {theaterForm.name.trim()
-                          ? ` — will add "${theaterForm.name.trim()}" as new`
-                          : ''}
-                      </div>
-                    ) : (
-                      searchedTheaterNames.map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onMouseDown={() => {
-                            setTheaterForm((prev) => ({ ...prev, name: t.name }));
-                            setTheaterNameDropdownOpen(false);
-                          }}
-                          style={{
-                            width: '100%',
-                            textAlign: 'left',
-                            padding: '0.6rem 0.85rem',
-                            border: 'none',
-                            borderBottom: '1px solid #f3f4f6',
-                            backgroundColor: '#fff',
-                            color: '#111827',
-                            fontWeight: 500,
-                            fontSize: '0.84rem',
-                            cursor: 'pointer',
-                            display: 'flex',
-                            justifyContent: 'space-between',
-                            alignItems: 'center',
-                          }}
-                        >
-                          <span>{t.name}</span>
-                          {cityMap[String(t.city_id)]?.name && (
-                            <span style={{ fontSize: '0.75rem', color: '#6b7280' }}>
-                              {cityMap[String(t.city_id)].name}
-                            </span>
-                          )}
-                        </button>
-                      ))
-                    )}
-                  </div>
-                )}
+                <input
+                  type="text"
+                  required
+                  placeholder="Enter theatre name"
+                  value={theaterForm.name}
+                  onChange={(e) => setTheaterForm({ ...theaterForm, name: e.target.value })}
+                />
               </div>
 
               <div className="floating-field">
@@ -2029,7 +2195,7 @@ export default function AdminDashboard() {
                 <input
                   type="text"
                   required
-                  placeholder="2nd Floor, Viviana Mall, Thane West, Mumbai"
+                  placeholder="Enter address to that theatre"
                   value={theaterForm.address}
                   onChange={(e) => setTheaterForm({ ...theaterForm, address: e.target.value })}
                 />
@@ -2060,9 +2226,6 @@ export default function AdminDashboard() {
                           ...prev,
                           city_id: exactMatch ? String(exactMatch.id) : '',
                         }));
-                        if (exactMatch) {
-                          setStateSearchQuery(exactMatch.state || '');
-                        }
                       }}
                     />
                     <ChevronDown
@@ -2116,7 +2279,6 @@ export default function AdminDashboard() {
                               onMouseDown={() => {
                                 setTheaterForm((prev) => ({ ...prev, city_id: String(c.id) }));
                                 setCitySearchQuery(c.name);
-                                setStateSearchQuery(c.state || '');
                                 setCityDropdownOpen(false);
                               }}
                               style={{
@@ -2149,101 +2311,20 @@ export default function AdminDashboard() {
                   )}
                 </div>
 
-                {/* Searchable State + Auto-filled from City */}
-                <div className="floating-field" style={{ position: 'relative' }}>
+                {/* Read-Only Auto-Filled State Field */}
+                <div className="floating-field">
                   <label>State</label>
-                  <div style={{ position: 'relative' }}>
-                    <input
-                      type="text"
-                      placeholder="Search state or auto-filled from City..."
-                      style={{ paddingRight: '2.2rem' }}
-                      value={selectedCityObj?.state || stateSearchQuery}
-                      onFocus={() => setStateDropdownOpen(true)}
-                      onBlur={() => setTimeout(() => setStateDropdownOpen(false), 150)}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setStateSearchQuery(val);
-                        setStateDropdownOpen(true);
-                        if (
-                          selectedCityObj &&
-                          String(selectedCityObj.state || '').toLowerCase() !==
-                            val.trim().toLowerCase()
-                        ) {
-                          setTheaterForm((prev) => ({ ...prev, city_id: '' }));
-                        }
-                      }}
-                    />
-                    <ChevronDown
-                      size={16}
-                      color="#6b7280"
-                      style={{
-                        position: 'absolute',
-                        right: '0.75rem',
-                        top: '50%',
-                        transform: 'translateY(-50%)',
-                        pointerEvents: 'none',
-                      }}
-                    />
-                  </div>
-
-                  {stateDropdownOpen && (
-                    <div
-                      style={{
-                        position: 'absolute',
-                        top: '100%',
-                        left: 0,
-                        right: 0,
-                        zIndex: 30,
-                        marginTop: '4px',
-                        maxHeight: '210px',
-                        overflowY: 'auto',
-                        backgroundColor: '#fff',
-                        border: '1px solid #e5e7eb',
-                        borderRadius: '10px',
-                        boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
-                      }}
-                    >
-                      {searchedFormStates.length === 0 ? (
-                        <div
-                          style={{
-                            padding: '0.65rem 0.85rem',
-                            fontSize: '0.82rem',
-                            color: '#dc2626',
-                            fontWeight: 600,
-                          }}
-                        >
-                          State not found
-                        </div>
-                      ) : (
-                        searchedFormStates.map((st) => (
-                          <button
-                            key={st}
-                            type="button"
-                            onMouseDown={() => {
-                              setStateSearchQuery(st);
-                              setCitySearchQuery(st);
-                              setCityDropdownOpen(true);
-                              setStateDropdownOpen(false);
-                            }}
-                            style={{
-                              width: '100%',
-                              textAlign: 'left',
-                              padding: '0.6rem 0.85rem',
-                              border: 'none',
-                              borderBottom: '1px solid #f3f4f6',
-                              backgroundColor: '#fff',
-                              color: '#111827',
-                              fontWeight: 500,
-                              fontSize: '0.84rem',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            {st}
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  )}
+                  <input
+                    type="text"
+                    readOnly
+                    placeholder="Select city first"
+                    value={selectedCityObj?.state || ''}
+                    style={{
+                      backgroundColor: '#f9fafb',
+                      color: '#374151',
+                      cursor: 'not-allowed',
+                    }}
+                  />
                 </div>
               </div>
 
@@ -2418,7 +2499,7 @@ export default function AdminDashboard() {
 
             <div className="figma-form-container">
               <h2 className="figma-form-heading">
-                Configure Screens &amp; Seats ({selectedTheaterForScreens.name})
+                Configure Screens & Seats ({selectedTheaterForScreens.name})
               </h2>
 
               <form onSubmit={handleCreateScreen}>
@@ -2433,38 +2514,106 @@ export default function AdminDashboard() {
                   />
                 </div>
 
-                <div className="figma-form-grid-2">
-                  <div className="floating-field">
-                    <label>Rows Count (A–Z)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={26}
-                      required
-                      value={screenForm.rows_count}
-                      onChange={(e) =>
-                        setScreenForm({ ...screenForm, rows_count: e.target.value })
-                      }
-                    />
-                  </div>
-                  <div className="floating-field">
-                    <label>Seats Per Row</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={30}
-                      required
-                      value={screenForm.seats_per_row}
-                      onChange={(e) =>
-                        setScreenForm({ ...screenForm, seats_per_row: e.target.value })
-                      }
-                    />
-                  </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    marginBottom: '0.65rem',
+                  }}
+                >
+                  <span style={{ fontSize: '0.88rem', fontWeight: 700, color: '#111827' }}>
+                    Seat Categories — Lower (A, Closest to Screen) → Upper (Z) ({totalConfiguredRows}/26 rows • {totalConfiguredSeats} seats)
+                  </span>
+                  <button
+                    type="button"
+                    className="btn-pink-outline btn-sm"
+                    onClick={addScreenTierRow}
+                    disabled={totalConfiguredRows >= 26}
+                  >
+                    <Plus size={14} /> Add Category
+                  </button>
                 </div>
 
-                <div className="figma-form-actions" style={{ marginBottom: '1.75rem' }}>
+                {(() => {
+                  let startIdx = 0;
+                  return screenForm.tiers.map((tier, idx) => {
+                    const count = Math.max(0, Number(tier.rows_count || 0));
+                    const startLetter = count > 0 && startIdx < 26 ? String.fromCharCode(65 + startIdx) : '-';
+                    const endLetter =
+                      count > 0 && startIdx + count - 1 < 26
+                        ? String.fromCharCode(65 + startIdx + count - 1)
+                        : '-';
+                    startIdx += count;
+                    const rowRangeLabel =
+                      startLetter === '-'
+                        ? 'Row'
+                        : startLetter === endLetter
+                        ? `Row ${startLetter}`
+                        : `Rows ${startLetter}–${endLetter}`;
+
+                    return (
+                      <div
+                        key={idx}
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: '1.4fr 1fr 1fr auto',
+                          gap: '0.65rem',
+                          alignItems: 'end',
+                          marginBottom: '0.65rem',
+                        }}
+                      >
+                        <div className="floating-field" style={{ marginBottom: 0 }}>
+                          <label>Category Label ({rowRangeLabel})</label>
+                          <input
+                            type="text"
+                            required
+                            maxLength={20}
+                            placeholder="e.g. BASIC, PRIME, RECLINER"
+                            value={tier.label}
+                            onChange={(e) => updateScreenTierRow(idx, 'label', e.target.value)}
+                          />
+                        </div>
+                        <div className="floating-field" style={{ marginBottom: 0 }}>
+                          <label>Rows Count</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={26}
+                            required
+                            value={tier.rows_count}
+                            onChange={(e) => updateScreenTierRow(idx, 'rows_count', e.target.value)}
+                          />
+                        </div>
+                        <div className="floating-field" style={{ marginBottom: 0 }}>
+                          <label>Seats Per Row</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={30}
+                            required
+                            value={tier.seats_per_row}
+                            onChange={(e) => updateScreenTierRow(idx, 'seats_per_row', e.target.value)}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          disabled={screenForm.tiers.length <= 1}
+                          onClick={() => removeScreenTierRow(idx)}
+                          style={{ height: '42px', color: '#dc2626', borderColor: '#fecaca' }}
+                          aria-label="Remove category"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    );
+                  });
+                })()}
+
+                <div className="figma-form-actions" style={{ marginBottom: '1.75rem', marginTop: '1rem' }}>
                   <button type="submit" className="btn btn-pink" disabled={loading}>
-                    <Monitor size={15} /> Add Screen &amp; Generate Seats
+                    <Monitor size={15} /> Add Screen & Generate Seats
                   </button>
                   <button
                     type="button"
@@ -2487,9 +2636,16 @@ export default function AdminDashboard() {
                 <div className="admin-card-list">
                   {screens.map((sc) => (
                     <div key={sc.id} className="admin-row-card" style={{ padding: '0.8rem 1rem' }}>
-                      <strong>{sc.name}</strong>
+                      <div>
+                        <strong>{sc.name}</strong>
+                        {Array.isArray(sc.seat_tiers) && sc.seat_tiers.length > 0 && (
+                          <div style={{ fontSize: '0.76rem', color: '#6b7280', marginTop: '0.2rem' }}>
+                            Categories: {sc.seat_tiers.join(', ')}
+                          </div>
+                        )}
+                      </div>
                       <span className="meta-count-pill">
-                        Total Seats : {sc.total_seats || sc.rows_count * sc.seats_per_row}
+                        Total Seats : {sc.total_seats}
                       </span>
                     </div>
                   ))}
@@ -2568,10 +2724,16 @@ export default function AdminDashboard() {
                               hour: '2-digit',
                               minute: '2-digit',
                             });
+                            const tierEntries = Object.entries(sl.tier_prices || {});
+                            const priceSummary =
+                              tierEntries.length > 0
+                                ? tierEntries
+                                    .map(([lbl, pr]) => `${lbl}: ₹${Number(pr).toFixed(0)}`)
+                                    .join(' | ')
+                                : `₹${Number(sl.price).toFixed(0)}`;
                             return (
                               <span key={sl.id} className="tiny-tag-chip">
-                                {timeLabel} ({sl.screen_name || sl.format}) • ₹
-                                {Number(sl.price).toFixed(0)}
+                                {timeLabel} ({sl.screen_name || sl.format}) • {priceSummary}
                               </span>
                             );
                           })}
@@ -2685,6 +2847,7 @@ export default function AdminDashboard() {
                           city_id: exactMatch ? String(exactMatch.id) : '',
                           theater_id: '',
                           screen_id: '',
+                          tierPrices: {},
                         }));
                         setStTheaterSearchQuery('');
                         setScreens([]);
@@ -2744,6 +2907,7 @@ export default function AdminDashboard() {
                                   city_id: String(c.id),
                                   theater_id: '',
                                   screen_id: '',
+                                  tierPrices: {},
                                 }));
                                 setStCitySearchQuery(c.name);
                                 setStTheaterSearchQuery('');
@@ -2803,6 +2967,7 @@ export default function AdminDashboard() {
                           ...prev,
                           theater_id: exactTheater ? String(exactTheater.id) : '',
                           screen_id: '',
+                          tierPrices: {},
                         }));
                         if (!exactTheater) {
                           setScreens([]);
@@ -2863,6 +3028,7 @@ export default function AdminDashboard() {
                                   ...prev,
                                   theater_id: String(t.id),
                                   screen_id: '',
+                                  tierPrices: {},
                                 }));
                                 setStTheaterSearchQuery(t.name);
                                 setStTheaterDropdownOpen(false);
@@ -2930,6 +3096,29 @@ export default function AdminDashboard() {
                   Add Showtime
                 </h3>
 
+                {occupiedScreenSlots.length > 0 && (
+                  <div
+                    style={{
+                      backgroundColor: '#fff7ed',
+                      border: '1px solid #fed7aa',
+                      borderRadius: '8px',
+                      padding: '0.65rem 0.85rem',
+                      marginBottom: '0.9rem',
+                      fontSize: '0.8rem',
+                      color: '#9a3412',
+                    }}
+                  >
+                    <strong>Occupied on this screen ({showtimeForm.date}):</strong>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.35rem' }}>
+                      {occupiedScreenSlots.map((slot) => (
+                        <span key={slot.id} className="tiny-tag-chip">
+                          {slot.movieTitle}: {slot.startLabel} – {slot.endLabel}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="figma-form-grid-2">
                   <div className="floating-field">
                     <label>Screen / Audi</label>
@@ -2937,9 +3126,19 @@ export default function AdminDashboard() {
                       required
                       disabled={!showtimeForm.theater_id}
                       value={showtimeForm.screen_id}
-                      onChange={(e) =>
-                        setShowtimeForm({ ...showtimeForm, screen_id: e.target.value })
-                      }
+                      onChange={(e) => {
+                        const nextScreenId = e.target.value;
+                        const nextScreen = screens.find((sc) => String(sc.id) === String(nextScreenId));
+                        const nextTierPrices = {};
+                        (nextScreen?.seat_tiers || []).forEach((lbl, idx) => {
+                          nextTierPrices[lbl] = 150 + idx * 150;
+                        });
+                        setShowtimeForm({
+                          ...showtimeForm,
+                          screen_id: nextScreenId,
+                          tierPrices: nextTierPrices,
+                        });
+                      }}
                     >
                       <option value="">
                         {showtimeForm.theater_id ? 'Select Screen' : 'Select Theatre First'}
@@ -2979,17 +3178,51 @@ export default function AdminDashboard() {
                     </select>
                   </div>
 
-                  <div className="floating-field" style={{ marginBottom: 0 }}>
-                    <label>Ticket Price (₹)</label>
-                    <input
-                      type="number"
-                      min={50}
-                      required
-                      value={showtimeForm.price}
-                      onChange={(e) => setShowtimeForm({ ...showtimeForm, price: e.target.value })}
-                    />
-                  </div>
+                  {selectedScreenTiers.length === 0 && (
+                    <div className="floating-field" style={{ marginBottom: 0 }}>
+                      <label>Ticket Price (₹)</label>
+                      <input
+                        type="number"
+                        min={50}
+                        required
+                        value={showtimeForm.price}
+                        onChange={(e) => setShowtimeForm({ ...showtimeForm, price: e.target.value })}
+                      />
+                    </div>
+                  )}
                 </div>
+
+                {selectedScreenTiers.length > 0 && (
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
+                      gap: '0.65rem',
+                      marginTop: '0.85rem',
+                    }}
+                  >
+                    {selectedScreenTiers.map((tierLabel) => (
+                      <div key={tierLabel} className="floating-field" style={{ marginBottom: 0 }}>
+                        <label>{tierLabel} Price (₹)</label>
+                        <input
+                          type="number"
+                          min={50}
+                          required
+                          value={showtimeForm.tierPrices?.[tierLabel] ?? ''}
+                          onChange={(e) =>
+                            setShowtimeForm((prev) => ({
+                              ...prev,
+                              tierPrices: {
+                                ...prev.tierPrices,
+                                [tierLabel]: e.target.value,
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {showtimeForm.queuedSlots.length > 0 && (
                   <div className="removable-chips-wrap" style={{ marginTop: '0.85rem' }}>
@@ -3216,6 +3449,42 @@ export default function AdminDashboard() {
                 className="btn btn-pink"
                 style={{ minWidth: '140px' }}
                 onClick={() => setDuplicateMovieTitle('')}
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* DUPLICATE THEATRE POPUP MODAL                                       */}
+      {/* =================================================================== */}
+      {duplicateTheaterMsg && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setDuplicateTheaterMsg('')}
+        >
+          <div
+            className="modal-card figma-confirm-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <AlertCircle size={38} color="#e93578" style={{ margin: '0 auto 0.6rem' }} />
+            <h3 className="figma-confirm-title">Theatre Already Exists</h3>
+
+            <p className="figma-confirm-body">
+              {duplicateTheaterMsg}
+            </p>
+
+            <div
+              className="figma-confirm-actions"
+              style={{ display: 'flex', justifyContent: 'center' }}
+            >
+              <button
+                type="button"
+                className="btn btn-pink"
+                style={{ minWidth: '140px' }}
+                onClick={() => setDuplicateTheaterMsg('')}
               >
                 OK
               </button>

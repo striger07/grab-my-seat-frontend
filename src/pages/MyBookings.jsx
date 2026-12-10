@@ -230,7 +230,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
       b.movie_title || b.showtime?.movie_title || b.movie?.title || 'Movie Booking';
     const posterUrl = b.poster_url || b.movie?.poster_url || '';
     const theaterName = b.theater_name || b.showtime?.theater_name || 'Cinema Hall';
-    const cityName = b.city_name || b.city || '';
+    const cityName = b.city_name || b.city || b.showtime?.city_name || '';
     const startTime = b.start_time || b.showtime?.start_time;
     const status = String(b.status || 'CONFIRMED').toUpperCase();
     const reminderText = isUpcoming ? getReminderLabel(startTime) : null;
@@ -617,7 +617,12 @@ export default function MyBookings({ defaultTab = 'history' }) {
             </h3>
             <p style={{ fontSize: '0.85rem', color: '#6b7280', marginBottom: '1.25rem', lineHeight: 1.5 }}>
               Your reserved seats (<strong>{formatSeats(bookingToCancel)}</strong>) at{' '}
-              <strong>{bookingToCancel.theater_name || 'the cinema'}</strong> will be released immediately for other moviegoers.
+              <strong>
+                {[bookingToCancel.theater_name || 'the cinema', bookingToCancel.city_name || bookingToCancel.city]
+                  .filter(Boolean)
+                  .join(', ')}
+              </strong>{' '}
+              will be released immediately for other moviegoers.
             </p>
 
             <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem' }}>
@@ -679,8 +684,14 @@ export default function MyBookings({ defaultTab = 'history' }) {
               <div className="summary-row" style={{ fontSize: '0.78rem' }}>
                 <span>THEATRE / SCREEN:</span>
                 <strong style={{ color: '#111827' }}>
-                  {selectedTicket.screen_name || selectedTicket.theater_name || 'Screen 1'} • SEAT:{' '}
-                  {formatSeats(selectedTicket)}
+                  {[
+                    selectedTicket.theater_name,
+                    selectedTicket.city_name || selectedTicket.city,
+                    selectedTicket.screen_name || 'Screen 1',
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}{' '}
+                  • SEAT: {formatSeats(selectedTicket)}
                 </strong>
               </div>
 
@@ -720,7 +731,9 @@ export default function MyBookings({ defaultTab = 'history' }) {
                 {selectedTicket.format || '2D'} • {selectedTicket.language || 'Hindi'}
               </div>
               <div style={{ fontSize: '0.74rem', color: '#6b7280', marginTop: '0.2rem' }}>
-                {selectedTicket.theater_name || 'Cinema'}
+                {[selectedTicket.theater_name || 'Cinema', selectedTicket.city_name || selectedTicket.city]
+                  .filter(Boolean)
+                  .join(', ')}
               </div>
               <div
                 style={{

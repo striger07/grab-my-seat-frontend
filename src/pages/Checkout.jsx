@@ -37,9 +37,11 @@ export default function Checkout() {
 
   const [confirming, setConfirming] = useState(false);
   const [confirmedData, setConfirmedData] = useState(null);
+  const confirmedRef = useRef(false);
   const [error, setError] = useState('');
 
   const storageKey = bookingId ? `checkout_showtime_${bookingId}` : null;
+  const releasedStorageKey = bookingId ? `checkout_released_${bookingId}` : null;
 
   const resolvedShowtimeId =
     navState.showtimeId ||
@@ -78,10 +80,12 @@ export default function Checkout() {
         localStorage.removeItem(storageKey);
       }
 
-      if (targetShowtimeId) {
-        navigate(`/showtimes/${targetShowtimeId}/seats`, { replace: true });
+      if (window.history.state && window.history.state.idx > 0) {
+        navigate(-1);
+      } else if (targetShowtimeId) {
+        navigate(`/showtimes/${targetShowtimeId}/seats`, { replace: true, state: null });
       } else {
-        navigate('/', { replace: true });
+        navigate('/', { replace: true, state: null });
       }
     },
     [resolvedShowtimeId, storageKey, navigate]
@@ -89,8 +93,11 @@ export default function Checkout() {
 
   // Single idempotent keepalive release helper so seats are NEVER left orphaned
   const fireKeepaliveRelease = useCallback(() => {
-    if (!bookingId || releasedRef.current || confirmedData) return;
+    if (!bookingId || releasedRef.current || confirmedRef.current || confirmedData) return;
     releasedRef.current = true;
+    if (releasedStorageKey) {
+      sessionStorage.setItem(releasedStorageKey, '1');
+    }
 
     const baseUrl = (api.defaults.baseURL || '').replace(/\/$/, '');
     const authHeader =
@@ -114,10 +121,19 @@ export default function Checkout() {
       },
       body: JSON.stringify({}),
     }).catch(() => {});
-  }, [bookingId, confirmedData]);
+  }, [bookingId, confirmedData, releasedStorageKey]);
 
   useEffect(() => {
-    if (booking || !bookingId) return;
+    if (!bookingId || confirmedData) return;
+
+    if (releasedStorageKey && sessionStorage.getItem(releasedStorageKey) === '1') {
+      releasedRef.current = true;
+      redirectToSeatMapOrFallback(resolvedShowtimeId);
+      return;
+    }
+
+    if (booking) return;
+
     api
       .get(`/bookings/${bookingId}`)
       .then((res) => {
@@ -140,6 +156,9 @@ export default function Checkout() {
           (statusUpper === 'PENDING' && remaining <= 0)
         ) {
           releasedRef.current = true;
+          if (releasedStorageKey) {
+            sessionStorage.setItem(releasedStorageKey, '1');
+          }
           redirectToSeatMapOrFallback(stId);
           return;
         }
@@ -151,9 +170,12 @@ export default function Checkout() {
       })
       .catch(() => {
         releasedRef.current = true;
+        if (releasedStorageKey) {
+          sessionStorage.setItem(releasedStorageKey, '1');
+        }
         redirectToSeatMapOrFallback(null);
       });
-  }, [booking, bookingId, storageKey, redirectToSeatMapOrFallback]);
+  }, [booking, bookingId, confirmedData, storageKey, releasedStorageKey, resolvedShowtimeId, redirectToSeatMapOrFallback]);
 
   useEffect(() => {
     if (confirmedData || secondsLeft <= 0) return;
@@ -228,17 +250,11 @@ export default function Checkout() {
     };
   }, [confirmedData, isExpired, bookingId, fireKeepaliveRelease]);
 
-  // Fallback safety net: if Checkout unmounts without confirming, release lock
-  useEffect(() => {
-    return () => {
-      if (!confirmedData) {
-        fireKeepaliveRelease();
-      }
-    };
-  }, [confirmedData, fireKeepaliveRelease]);
-
   const returnToSeatMap = () => {
     allowLeaveRef.current = true;
+    if (releasedStorageKey) {
+      sessionStorage.setItem(releasedStorageKey, '1');
+    }
     const savedShowtimeId =
       resolvedShowtimeId || (storageKey ? localStorage.getItem(storageKey) : null);
     if (storageKey) {
@@ -248,7 +264,7 @@ export default function Checkout() {
     pendingRedirectRef.current = null;
 
     if (nextPath) {
-      navigate(nextPath, { replace: true });
+      navigate(nextPath, { replace: true, state: null });
       return;
     }
 
@@ -260,15 +276,18 @@ export default function Checkout() {
     }
 
     if (savedShowtimeId) {
-      navigate(`/showtimes/${savedShowtimeId}/seats`, { replace: true });
+      navigate(`/showtimes/${savedShowtimeId}/seats`, { replace: true, state: null });
     } else {
-      navigate('/', { replace: true });
+      navigate('/', { replace: true, state: null });
     }
   };
 
   const handleConfirmCancelTransaction = async () => {
     setReleasing(true);
     releasedRef.current = true;
+    if (releasedStorageKey) {
+      sessionStorage.setItem(releasedStorageKey, '1');
+    }
     try {
       await api.post(`/bookings/${bookingId}/release`);
     } catch {
@@ -311,6 +330,7 @@ export default function Checkout() {
       const result = res.data?.booking || res.data || {};
       allowLeaveRef.current = true;
       releasedRef.current = true;
+      confirmedRef.current = true;
       if (storageKey) {
         localStorage.removeItem(storageKey);
       }
@@ -326,6 +346,7 @@ export default function Checkout() {
         err.response?.data?.error ||
           'Payment failed or your seat lock expired. Please try again.'
       );
+      setPayModalOpen(false);
     } finally {
       setConfirming(false);
     }
