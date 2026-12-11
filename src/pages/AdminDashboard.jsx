@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Film,
@@ -215,10 +215,12 @@ export default function AdminDashboard() {
     ],
   });
 
-  // Showtime Form State (Add & Single-Slot Edit on a date)
+  // Showtime Form State (Add & Single-Slot Carousel Edit on a date)
   const [isEditingShowtimeGroup, setIsEditingShowtimeGroup] = useState(false);
   const [editingShowtimeSlotId, setEditingShowtimeSlotId] = useState(null);
+  const [scheduleGroupDate, setScheduleGroupDate] = useState(getTodayDate());
   const [showtimeMovieLanguages, setShowtimeMovieLanguages] = useState([]);
+  const timingCarouselRef = useRef(null);
   const [showtimeForm, setShowtimeForm] = useState({
     movie_id: '',
     city_id: '',
@@ -496,6 +498,23 @@ export default function AdminDashboard() {
       cancelled = true;
     };
   }, [activeTab, subView, showtimeForm.movie_id, movies]);
+
+  // Smoothly scroll the selected timing card into view inside the carousel
+  useEffect(() => {
+    if (activeTab !== 'showtimes' || subView !== 'form' || !editingShowtimeSlotId) return;
+    const container = timingCarouselRef.current;
+    if (!container) return;
+    const activeEl = container.querySelector(`[data-slot-id="${editingShowtimeSlotId}"]`);
+    if (activeEl && typeof activeEl.scrollIntoView === 'function') {
+      activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }
+  }, [activeTab, subView, editingShowtimeSlotId]);
+
+  const scrollTimingCarousel = (direction) => {
+    const container = timingCarouselRef.current;
+    if (!container) return;
+    container.scrollBy({ left: direction * 280, behavior: 'smooth' });
+  };
 
   const availableLanguagesForShowtimeForm = useMemo(() => {
     if (showtimeMovieLanguages.length > 0) {
@@ -792,14 +811,18 @@ export default function AdminDashboard() {
     groupedShowtimeCards.length
   );
 
-  // Existing showtimes for the selected movie + theatre + date inside the Showtime Form
+  // Existing showtimes for the selected movie + theatre + date inside the Showtime Carousel
+  const activeCarouselDateKey = isEditingShowtimeGroup
+    ? scheduleGroupDate
+    : showtimeForm.date;
+
   const existingShowtimesForMovieAndDate = useMemo(() => {
-    if (!showtimeForm.movie_id || !showtimeForm.date) return [];
+    if (!showtimeForm.movie_id || !activeCarouselDateKey) return [];
     return allShowtimes
       .filter((st) => {
         if (String(st.movie_id) !== String(showtimeForm.movie_id)) return false;
         if (String(st.status || 'ACTIVE').toUpperCase() === 'ARCHIVED') return false;
-        if (getLocalDateKey(st.start_time) !== showtimeForm.date) return false;
+        if (getLocalDateKey(st.start_time) !== activeCarouselDateKey) return false;
         if (
           showtimeForm.theater_id &&
           st.theater_id &&
@@ -810,7 +833,15 @@ export default function AdminDashboard() {
         return true;
       })
       .sort((a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime());
-  }, [allShowtimes, showtimeForm.movie_id, showtimeForm.date, showtimeForm.theater_id]);
+  }, [allShowtimes, showtimeForm.movie_id, activeCarouselDateKey, showtimeForm.theater_id]);
+
+  const activeEditingSlotObj = useMemo(
+    () =>
+      existingShowtimesForMovieAndDate.find(
+        (sl) => String(sl.id) === String(editingShowtimeSlotId)
+      ) || null,
+    [existingShowtimesForMovieAndDate, editingShowtimeSlotId]
+  );
 
   const selectedMovieObjForShowtime = useMemo(
     () => movies.find((m) => String(m.id) === String(showtimeForm.movie_id)) || null,
@@ -1045,6 +1076,7 @@ export default function AdminDashboard() {
   const openAddShowtimeForm = (preselectedMovieId = '') => {
     setIsEditingShowtimeGroup(false);
     setEditingShowtimeSlotId(null);
+    setScheduleGroupDate(getTodayDate());
     setShowtimeForm({
       movie_id: preselectedMovieId ? String(preselectedMovieId) : '',
       city_id: '',
@@ -1080,6 +1112,7 @@ export default function AdminDashboard() {
       card.city_name || cityMap[resolvedCityId]?.name || '';
     const resolvedTheaterId = String(card.theater_id || matchedTheater?.id || '');
     const resolvedTheaterName = card.theater_name || matchedTheater?.name || '';
+    const resolvedDate = card.dateKey || getTodayDate();
 
     const initialTierPrices = {};
     if (activeSlot?.tier_prices && typeof activeSlot.tier_prices === 'object') {
@@ -1090,12 +1123,13 @@ export default function AdminDashboard() {
 
     setIsEditingShowtimeGroup(true);
     setEditingShowtimeSlotId(activeSlot ? String(activeSlot.id) : null);
+    setScheduleGroupDate(resolvedDate);
     setShowtimeForm({
       movie_id: String(card.movie_id || ''),
       city_id: resolvedCityId,
       theater_id: resolvedTheaterId,
       screen_id: activeSlot ? String(activeSlot.screen_id || '') : '',
-      date: card.dateKey || getTodayDate(),
+      date: resolvedDate,
       language: activeSlot?.language || 'Hindi',
       format: activeSlot?.format || '2D',
       price: activeSlot ? Number(activeSlot.price || 350) : 350,
@@ -1511,8 +1545,10 @@ export default function AdminDashboard() {
 
         showToast('success', 'Showtime has been successfully updated!');
         await fetchAllShowtimes();
-        setEditingShowtimeSlotId(null);
-        if (!isEditingShowtimeGroup) {
+        if (isEditingShowtimeGroup) {
+          setScheduleGroupDate(showtimeForm.date);
+        } else {
+          setEditingShowtimeSlotId(null);
           setSubView('list');
         }
       } catch (err) {
@@ -1564,6 +1600,7 @@ export default function AdminDashboard() {
       showToast('success', 'Showtime has been successfully added!');
       await fetchAllShowtimes();
       if (isEditingShowtimeGroup) {
+        setScheduleGroupDate(showtimeForm.date);
         setShowtimeForm((prev) => ({ ...prev, queuedSlots: [] }));
       } else {
         setSubView('list');
@@ -4284,35 +4321,67 @@ export default function AdminDashboard() {
               <div className="figma-form-grid-2">
                 <div className="floating-field">
                   <label>Date</label>
-                  <input
-                    type="date"
-                    min={isEditingShowtimeGroup ? undefined : getTodayDate()}
-                    required
-                    value={showtimeForm.date}
-                    onChange={(e) => {
-                      setEditingShowtimeSlotId(null);
-                      setShowtimeForm({ ...showtimeForm, date: e.target.value, queuedSlots: [] });
-                    }}
-                  />
+                  {isEditingShowtimeGroup ? (
+                    <input
+                      type="text"
+                      readOnly
+                      value={formatShowtimeDateHeading(
+                        activeEditingSlotObj
+                          ? getLocalDateKey(activeEditingSlotObj.start_time)
+                          : scheduleGroupDate
+                      )}
+                      style={{
+                        backgroundColor: '#f9fafb',
+                        color: '#374151',
+                        fontWeight: 600,
+                        cursor: 'not-allowed',
+                      }}
+                    />
+                  ) : (
+                    <input
+                      type="date"
+                      min={getTodayDate()}
+                      required
+                      value={showtimeForm.date}
+                      onChange={(e) => {
+                        setEditingShowtimeSlotId(null);
+                        setShowtimeForm({ ...showtimeForm, date: e.target.value, queuedSlots: [] });
+                      }}
+                    />
+                  )}
                 </div>
 
                 <div className="floating-field">
                   <label>Language (Available for Movie)</label>
-                  <select
-                    value={showtimeForm.language}
-                    onChange={(e) => setShowtimeForm({ ...showtimeForm, language: e.target.value })}
-                  >
-                    {availableLanguagesForShowtimeForm.map((l) => (
-                      <option key={l} value={l}>
-                        {l}
-                      </option>
-                    ))}
-                  </select>
+                  {isEditingShowtimeGroup ? (
+                    <input
+                      type="text"
+                      readOnly
+                      value={activeEditingSlotObj?.language || showtimeForm.language || ''}
+                      style={{
+                        backgroundColor: '#f9fafb',
+                        color: '#374151',
+                        fontWeight: 600,
+                        cursor: 'not-allowed',
+                      }}
+                    />
+                  ) : (
+                    <select
+                      value={showtimeForm.language}
+                      onChange={(e) => setShowtimeForm({ ...showtimeForm, language: e.target.value })}
+                    >
+                      {availableLanguagesForShowtimeForm.map((l) => (
+                        <option key={l} value={l}>
+                          {l}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </div>
 
-              {/* Existing Showtimes for Selected Movie & Theatre on Selected Date (Single-Slot Edit) */}
-              {showtimeForm.movie_id && showtimeForm.date && (
+              {/* Horizontal Sideways Carousel of Scheduled Timings for Selected Movie & Date */}
+              {showtimeForm.movie_id && activeCarouselDateKey && (
                 <div
                   className="nested-showtime-card"
                   style={{ marginBottom: '1rem', backgroundColor: '#fafafa' }}
@@ -4329,7 +4398,7 @@ export default function AdminDashboard() {
                   >
                     <div>
                       <h3 style={{ fontSize: '0.92rem', fontWeight: 700, margin: 0 }}>
-                        Scheduled Showtimes on {formatShowtimeDateHeading(showtimeForm.date)} (
+                        Scheduled Showtimes on {formatShowtimeDateHeading(activeCarouselDateKey)} (
                         {existingShowtimesForMovieAndDate.length})
                       </h3>
                       {(stTheaterSearchQuery || selectedTheaterObjForShowtime?.name) && (
@@ -4343,30 +4412,67 @@ export default function AdminDashboard() {
                       )}
                     </div>
 
-                    {editingShowtimeSlotId && (
-                      <button
-                        type="button"
-                        className="btn btn-outline btn-sm"
-                        onClick={() => {
-                          setEditingShowtimeSlotId(null);
-                          setShowtimeForm((prev) => ({
-                            ...prev,
-                            slotTime: '18:00',
-                            queuedSlots: [],
-                          }));
-                        }}
-                      >
-                        + Switch to Add New Slot
-                      </button>
-                    )}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                      {existingShowtimesForMovieAndDate.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={() => scrollTimingCarousel(-1)}
+                            aria-label="Scroll timings left"
+                            style={{ padding: '0.3rem 0.45rem' }}
+                          >
+                            <ChevronLeft size={15} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-outline btn-sm"
+                            onClick={() => scrollTimingCarousel(1)}
+                            aria-label="Scroll timings right"
+                            style={{ padding: '0.3rem 0.45rem' }}
+                          >
+                            <ChevronRight size={15} />
+                          </button>
+                        </>
+                      )}
+
+                      {editingShowtimeSlotId && (
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => {
+                            setEditingShowtimeSlotId(null);
+                            setShowtimeForm((prev) => ({
+                              ...prev,
+                              date: activeCarouselDateKey,
+                              slotTime: '18:00',
+                              queuedSlots: [],
+                            }));
+                          }}
+                        >
+                          + Switch to Add New Slot
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {existingShowtimesForMovieAndDate.length === 0 ? (
                     <p style={{ fontSize: '0.82rem', color: '#6b7280', margin: 0 }}>
-                      No existing showtimes for this movie on {formatShowtimeDateHeading(showtimeForm.date)}.
+                      No existing showtimes for this movie on{' '}
+                      {formatShowtimeDateHeading(activeCarouselDateKey)}.
                     </p>
                   ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    <div
+                      ref={timingCarouselRef}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'row',
+                        gap: '0.75rem',
+                        overflowX: 'auto',
+                        paddingBottom: '0.35rem',
+                        scrollSnapType: 'x mandatory',
+                      }}
+                    >
                       {existingShowtimesForMovieAndDate.map((sl) => {
                         const isBeingEdited = String(editingShowtimeSlotId) === String(sl.id);
                         const startLabel = new Date(sl.start_time).toLocaleTimeString([], {
@@ -4390,30 +4496,63 @@ export default function AdminDashboard() {
                         return (
                           <div
                             key={sl.id}
+                            data-slot-id={sl.id}
+                            onClick={() => handleSelectSlotForEditing(sl)}
                             style={{
+                              flex: '0 0 295px',
+                              minWidth: '295px',
+                              scrollSnapAlign: 'start',
                               display: 'flex',
-                              alignItems: 'center',
+                              flexDirection: 'column',
                               justifyContent: 'space-between',
-                              flexWrap: 'wrap',
-                              gap: '0.5rem',
-                              padding: '0.6rem 0.85rem',
-                              borderRadius: '8px',
-                              border: `1px solid ${isBeingEdited ? '#e93578' : '#e5e7eb'}`,
+                              gap: '0.55rem',
+                              padding: '0.75rem 0.9rem',
+                              borderRadius: '10px',
+                              border: `1.5px solid ${isBeingEdited ? '#e93578' : '#e5e7eb'}`,
                               backgroundColor: isBeingEdited ? '#fdf2f8' : '#fff',
+                              cursor: 'pointer',
+                              transition: 'border-color 0.15s ease, background-color 0.15s ease',
                             }}
                           >
-                            <div style={{ fontSize: '0.83rem' }}>
-                              <strong>
-                                {startLabel}
-                                {endLabel ? ` – ${endLabel}` : ''}
-                              </strong>{' '}
-                              <span style={{ color: '#6b7280' }}>
-                                • {sl.screen_name || 'Screen'} ({sl.format}, {sl.language}) •{' '}
+                            <div style={{ fontSize: '0.83rem', lineHeight: 1.45 }}>
+                              <div
+                                style={{
+                                  display: 'flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: '0.35rem',
+                                  marginBottom: '0.2rem',
+                                }}
+                              >
+                                <strong style={{ color: isBeingEdited ? '#e93578' : '#111827' }}>
+                                  {startLabel}
+                                  {endLabel ? ` – ${endLabel}` : ''}
+                                </strong>
+                                <span
+                                  style={{
+                                    fontSize: '0.72rem',
+                                    fontWeight: 600,
+                                    color: '#6b7280',
+                                    backgroundColor: '#f3f4f6',
+                                    padding: '0.1rem 0.45rem',
+                                    borderRadius: '999px',
+                                  }}
+                                >
+                                  {sl.screen_name || 'Screen'}
+                                </span>
+                              </div>
+                              <div style={{ color: '#6b7280', fontSize: '0.78rem' }}>
+                                {sl.format} • {sl.language}
+                              </div>
+                              <div style={{ color: '#374151', fontSize: '0.77rem', marginTop: '0.15rem' }}>
                                 {priceSummary}
-                              </span>
+                              </div>
                             </div>
 
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                            <div
+                              style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}
+                              onClick={(e) => e.stopPropagation()}
+                            >
                               <button
                                 type="button"
                                 className="btn btn-outline btn-sm"
@@ -4421,6 +4560,7 @@ export default function AdminDashboard() {
                                 style={{
                                   borderColor: isBeingEdited ? '#e93578' : undefined,
                                   color: isBeingEdited ? '#e93578' : undefined,
+                                  backgroundColor: '#fff',
                                 }}
                               >
                                 <Pencil size={13} /> {isBeingEdited ? 'Editing' : 'Edit'}
@@ -4430,7 +4570,11 @@ export default function AdminDashboard() {
                                 className="btn btn-outline btn-sm"
                                 disabled={loading}
                                 onClick={() => handleDeleteSingleShowtimeSlot(sl.id)}
-                                style={{ color: '#dc2626', borderColor: '#fecaca' }}
+                                style={{
+                                  color: '#dc2626',
+                                  borderColor: '#fecaca',
+                                  backgroundColor: '#fff',
+                                }}
                                 aria-label="Delete slot"
                               >
                                 <Trash2 size={13} />
@@ -4518,6 +4662,38 @@ export default function AdminDashboard() {
                     />
                   </div>
                 </div>
+
+                {isEditingShowtimeGroup && (
+                  <div className="figma-form-grid-2">
+                    <div className="floating-field">
+                      <label>Date</label>
+                      <input
+                        type="date"
+                        required
+                        value={showtimeForm.date}
+                        onChange={(e) =>
+                          setShowtimeForm({ ...showtimeForm, date: e.target.value })
+                        }
+                      />
+                    </div>
+
+                    <div className="floating-field">
+                      <label>Language (Available for Movie)</label>
+                      <select
+                        value={showtimeForm.language}
+                        onChange={(e) =>
+                          setShowtimeForm({ ...showtimeForm, language: e.target.value })
+                        }
+                      >
+                        {availableLanguagesForShowtimeForm.map((l) => (
+                          <option key={l} value={l}>
+                            {l}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                )}
 
                 <div className="figma-form-grid-2">
                   <div className="floating-field" style={{ marginBottom: 0 }}>
