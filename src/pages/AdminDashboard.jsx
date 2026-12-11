@@ -77,33 +77,27 @@ const INDIAN_STATES_AND_UTS = [
 const formatTheaterStatusLabel = (rawStatus) =>
   String(rawStatus || 'ACTIVE').trim().toUpperCase() === 'INACTIVE' ? 'Inactive' : 'Active';
 
-const getCreatedTimestamp = (item) => {
-  if (item?.created_at) {
-    const ms = new Date(item.created_at).getTime();
-    if (!Number.isNaN(ms)) return ms;
-  }
-  return null;
-};
-
 export default function AdminDashboard() {
   const { user } = useAuth();
   const { refreshCities } = useCity();
   const [activeTab, setActiveTab] = useState('movies'); // 'movies' | 'theaters' | 'showtimes'
   const [subView, setSubView] = useState('list'); // 'list' | 'form' | 'screens'
 
-  // Core catalog data
+  // Core catalog data (paginated page slices from backend)
   const [movies, setMovies] = useState([]);
+  const [totalMovies, setTotalMovies] = useState(0);
   const [cities, setCities] = useState([]);
   const [theaters, setTheaters] = useState([]);
+  const [totalTheaters, setTotalTheaters] = useState(0);
   const [allShowtimes, setAllShowtimes] = useState([]);
   const [screens, setScreens] = useState([]);
 
-  // Movie list search, sort & pagination state
+  // Movie list search, sort & pagination state (server-side)
   const [movieListSearch, setMovieListSearch] = useState('');
   const [movieSort, setMovieSort] = useState('latest_created'); // 'latest_created' (default) | 'first_created' | 'alpha'
   const [moviePage, setMoviePage] = useState(1);
 
-  // Theatre list filters, search, sort & pagination state
+  // Theatre list filters, search, sort & pagination state (server-side)
   const [selectedStateFilter, setSelectedStateFilter] = useState('ALL');
   const [selectedCityFilter, setSelectedCityFilter] = useState('ALL');
   const [cityFilterSearch, setCityFilterSearch] = useState('');
@@ -215,27 +209,36 @@ export default function AdminDashboard() {
     return () => window.removeEventListener('click', closeMenus);
   }, []);
 
-  const fetchCatalog = useCallback(async () => {
+  const fetchCities = useCallback(async () => {
     try {
-      const [moviesRes, citiesRes, theatersRes] = await Promise.all([
-        api.get('/movies'),
-        api.get('/cities'),
-        api.get('/theaters'),
-      ]);
-
-      const movieList = Array.isArray(moviesRes.data?.movies ?? moviesRes.data)
-        ? moviesRes.data?.movies ?? moviesRes.data
-        : [];
+      const citiesRes = await api.get('/cities');
       const cityList = Array.isArray(citiesRes.data?.cities ?? citiesRes.data)
         ? citiesRes.data?.cities ?? citiesRes.data
         : [];
-      const theaterList = Array.isArray(theatersRes.data?.theaters ?? theatersRes.data)
-        ? theatersRes.data?.theaters ?? theatersRes.data
+      setCities(cityList);
+    } catch (err) {
+      showToast('error', err.response?.data?.error || 'Failed to load cities');
+    }
+  }, []);
+
+  const fetchMoviesFromBackend = useCallback(async () => {
+    try {
+      const params = {
+        sort: movieSort,
+        page: moviePage,
+        limit: MOVIES_PER_PAGE,
+      };
+      if (movieListSearch.trim()) {
+        params.search = movieListSearch.trim();
+      }
+      const moviesRes = await api.get('/movies', { params });
+      const movieList = Array.isArray(moviesRes.data?.movies ?? moviesRes.data)
+        ? moviesRes.data?.movies ?? moviesRes.data
         : [];
+      const total = Number(moviesRes.data?.total ?? movieList.length);
 
       setMovies(movieList);
-      setCities(cityList);
-      setTheaters(theaterList);
+      setTotalMovies(total);
 
       if (movieList.length > 0) {
         const stResults = await Promise.all(
@@ -260,15 +263,97 @@ export default function AdminDashboard() {
         setAllShowtimes([]);
       }
     } catch (err) {
-      showToast('error', err.response?.data?.error || 'Failed to load admin catalog');
+      showToast('error', err.response?.data?.error || 'Failed to load movies');
+    }
+  }, [movieSort, moviePage, movieListSearch]);
+
+  const fetchTheatersFromBackend = useCallback(async () => {
+    try {
+      const params = {
+        sort: theaterSort,
+        page: theaterPage,
+        limit: THEATERS_PER_PAGE,
+      };
+      if (selectedCityFilter && selectedCityFilter !== 'ALL') {
+        params.city_id = selectedCityFilter;
+      }
+      if (selectedStateFilter && selectedStateFilter !== 'ALL') {
+        params.state = selectedStateFilter;
+      }
+      if (cityFilterSearch.trim()) {
+        params.city_search = cityFilterSearch.trim();
+      }
+      if (theaterFilterSearch.trim()) {
+        params.search = theaterFilterSearch.trim();
+      }
+
+      const theatersRes = await api.get('/theaters', { params });
+      const theaterList = Array.isArray(theatersRes.data?.theaters ?? theatersRes.data)
+        ? theatersRes.data?.theaters ?? theatersRes.data
+        : [];
+      const total = Number(theatersRes.data?.total ?? theaterList.length);
+
+      setTheaters(theaterList);
+      setTotalTheaters(total);
+    } catch (err) {
+      showToast('error', err.response?.data?.error || 'Failed to fetch theaters');
+    }
+  }, [
+    theaterSort,
+    theaterPage,
+    selectedCityFilter,
+    selectedStateFilter,
+    cityFilterSearch,
+    theaterFilterSearch,
+  ]);
+
+  const fetchShowtimeFormOptions = useCallback(async (cityId = '') => {
+    try {
+      const theaterParams = cityId ? { city_id: cityId, sort: 'alpha' } : { sort: 'alpha' };
+      const [moviesRes, theatersRes] = await Promise.all([
+        api.get('/movies', { params: { sort: 'alpha' } }),
+        api.get('/theaters', { params: theaterParams }),
+      ]);
+      const movieList = Array.isArray(moviesRes.data?.movies ?? moviesRes.data)
+        ? moviesRes.data?.movies ?? moviesRes.data
+        : [];
+      const theaterList = Array.isArray(theatersRes.data?.theaters ?? theatersRes.data)
+        ? theatersRes.data?.theaters ?? theatersRes.data
+        : [];
+      setMovies(movieList);
+      setTheaters(theaterList);
+    } catch (err) {
+      showToast('error', err.response?.data?.error || 'Failed to load form options');
     }
   }, []);
 
+  const fetchCatalog = useCallback(async () => {
+    await Promise.all([
+      fetchCities(),
+      fetchMoviesFromBackend(),
+      fetchTheatersFromBackend(),
+    ]);
+  }, [fetchCities, fetchMoviesFromBackend, fetchTheatersFromBackend]);
+
   useEffect(() => {
     if (String(user?.role || '').toLowerCase() === 'admin') {
-      fetchCatalog();
+      fetchCities();
     }
-  }, [user, fetchCatalog]);
+  }, [user, fetchCities]);
+
+  useEffect(() => {
+    if (String(user?.role || '').toLowerCase() === 'admin') {
+      if (activeTab === 'showtimes' && subView === 'form') return;
+      fetchMoviesFromBackend();
+    }
+  }, [user, activeTab, subView, fetchMoviesFromBackend]);
+
+  useEffect(() => {
+    if (String(user?.role || '').toLowerCase() === 'admin') {
+      if (activeTab === 'showtimes' && subView === 'form') return;
+      fetchTheatersFromBackend();
+    }
+  }, [user, activeTab, subView, fetchTheatersFromBackend]);
 
   const loadScreensForTheater = useCallback(async (theaterId) => {
     if (!theaterId) {
@@ -290,6 +375,12 @@ export default function AdminDashboard() {
     }
   }, [activeTab, subView, showtimeForm.theater_id, loadScreensForTheater]);
 
+  useEffect(() => {
+    if (activeTab === 'showtimes' && subView === 'form') {
+      fetchShowtimeFormOptions(showtimeForm.city_id || '');
+    }
+  }, [activeTab, subView, showtimeForm.city_id, fetchShowtimeFormOptions]);
+
   const selectedScreenObj = useMemo(
     () => screens.find((sc) => String(sc.id) === String(showtimeForm.screen_id)) || null,
     [screens, showtimeForm.screen_id]
@@ -309,62 +400,14 @@ export default function AdminDashboard() {
     return map;
   }, [cities]);
 
-  // Filtered & Sorted Movies List (Default: Latest Created)
-  const filteredAndSortedMovies = useMemo(() => {
-    const q = movieListSearch.trim().toLowerCase();
-    const indexed = movies.map((m, idx) => ({ item: m, idx }));
-
-    const filtered = q
-      ? indexed.filter(({ item: m }) => {
-          const title = String(m.title || '').toLowerCase();
-          const genres = (m.genres || []).join(' ').toLowerCase();
-          const langs = (m.languages || []).join(' ').toLowerCase();
-          return title.includes(q) || genres.includes(q) || langs.includes(q);
-        })
-      : indexed;
-
-    const sorted = [...filtered].sort((a, b) => {
-      if (movieSort === 'alpha') {
-        return String(a.item.title || '').localeCompare(String(b.item.title || ''), undefined, {
-          sensitivity: 'base',
-        });
-      }
-      if (movieSort === 'first_created') {
-        const timeA = getCreatedTimestamp(a.item);
-        const timeB = getCreatedTimestamp(b.item);
-        if (timeA !== null && timeB !== null && timeA !== timeB) {
-          return timeA - timeB;
-        }
-        return a.idx - b.idx;
-      }
-      // Default: 'latest_created' (newest created first)
-      const timeA = getCreatedTimestamp(a.item);
-      const timeB = getCreatedTimestamp(b.item);
-      if (timeA !== null && timeB !== null && timeA !== timeB) {
-        return timeB - timeA;
-      }
-      return b.idx - a.idx;
-    });
-
-    return sorted.map((entry) => entry.item);
-  }, [movies, movieListSearch, movieSort]);
-
   // Reset movie pagination to page 1 whenever search or sort changes
   useEffect(() => {
     setMoviePage(1);
   }, [movieListSearch, movieSort]);
 
-  const totalMoviePages = Math.max(1, Math.ceil(filteredAndSortedMovies.length / MOVIES_PER_PAGE));
-
-  const paginatedMovies = useMemo(() => {
-    const safePage = Math.min(moviePage, totalMoviePages);
-    const startIdx = (safePage - 1) * MOVIES_PER_PAGE;
-    return filteredAndSortedMovies.slice(startIdx, startIdx + MOVIES_PER_PAGE);
-  }, [filteredAndSortedMovies, moviePage, totalMoviePages]);
-
-  const movieRangeStart =
-    filteredAndSortedMovies.length === 0 ? 0 : (moviePage - 1) * MOVIES_PER_PAGE + 1;
-  const movieRangeEnd = Math.min(moviePage * MOVIES_PER_PAGE, filteredAndSortedMovies.length);
+  const totalMoviePages = Math.max(1, Math.ceil(totalMovies / MOVIES_PER_PAGE));
+  const movieRangeStart = totalMovies === 0 ? 0 : (moviePage - 1) * MOVIES_PER_PAGE + 1;
+  const movieRangeEnd = Math.min(moviePage * MOVIES_PER_PAGE, totalMovies);
 
   // Unique normalized states from cities list (for Theatre Filter Bar)
   const uniqueStates = useMemo(() => {
@@ -417,75 +460,6 @@ export default function AdminDashboard() {
     });
   }, [cities, selectedStateFilter, cityFilterSearch]);
 
-  // Filtered & Sorted Theatres (Default Alphabetical + Latest Created option)
-  const filteredTheaters = useMemo(() => {
-    const cityQ = cityFilterSearch.trim().toLowerCase();
-    const theaterQ = theaterFilterSearch.trim().toLowerCase();
-
-    const indexed = theaters.map((t, idx) => ({ item: t, idx }));
-
-    const filtered = indexed.filter(({ item: t }) => {
-      const matchedCity =
-        cityMap[String(t.city_id)] ||
-        cities.find(
-          (c) =>
-            String(c.name || '').trim().toLowerCase() ===
-            String(t.city_name || '').trim().toLowerCase()
-        );
-
-      const theaterState = String(t.state || matchedCity?.state || '')
-        .trim()
-        .toLowerCase();
-      const theaterCityName = String(t.city_name || matchedCity?.name || '')
-        .trim()
-        .toLowerCase();
-      const theaterCityId = String(t.city_id || matchedCity?.id || '');
-      const theaterName = String(t.name || '').trim().toLowerCase();
-      const theaterAddress = String(t.address || '').trim().toLowerCase();
-
-      const matchesState =
-        selectedStateFilter === 'ALL' ||
-        theaterState === selectedStateFilter.toLowerCase();
-
-      const matchesCity =
-        selectedCityFilter === 'ALL' || theaterCityId === String(selectedCityFilter);
-
-      const matchesCitySearch =
-        !cityQ || theaterCityName.includes(cityQ) || theaterState.includes(cityQ);
-
-      const matchesTheaterSearch =
-        !theaterQ || theaterName.includes(theaterQ) || theaterAddress.includes(theaterQ);
-
-      return matchesState && matchesCity && matchesCitySearch && matchesTheaterSearch;
-    });
-
-    const sorted = [...filtered].sort((a, b) => {
-      if (theaterSort === 'latest') {
-        const timeA = getCreatedTimestamp(a.item);
-        const timeB = getCreatedTimestamp(b.item);
-        if (timeA !== null && timeB !== null && timeA !== timeB) {
-          return timeB - timeA;
-        }
-        return b.idx - a.idx;
-      }
-      // Default: 'alpha'
-      return String(a.item.name || '').localeCompare(String(b.item.name || ''), undefined, {
-        sensitivity: 'base',
-      });
-    });
-
-    return sorted.map((entry) => entry.item);
-  }, [
-    theaters,
-    cityMap,
-    cities,
-    selectedStateFilter,
-    selectedCityFilter,
-    cityFilterSearch,
-    theaterFilterSearch,
-    theaterSort,
-  ]);
-
   // Reset theater pagination to page 1 whenever filters or sort change
   useEffect(() => {
     setTheaterPage(1);
@@ -497,13 +471,7 @@ export default function AdminDashboard() {
     theaterSort,
   ]);
 
-  const totalTheaterPages = Math.max(1, Math.ceil(filteredTheaters.length / THEATERS_PER_PAGE));
-
-  const paginatedTheaters = useMemo(() => {
-    const safePage = Math.min(theaterPage, totalTheaterPages);
-    const startIdx = (safePage - 1) * THEATERS_PER_PAGE;
-    return filteredTheaters.slice(startIdx, startIdx + THEATERS_PER_PAGE);
-  }, [filteredTheaters, theaterPage, totalTheaterPages]);
+  const totalTheaterPages = Math.max(1, Math.ceil(totalTheaters / THEATERS_PER_PAGE));
 
   const searchedCities = useMemo(() => {
     const q = citySearchQuery.trim().toLowerCase();
@@ -525,15 +493,12 @@ export default function AdminDashboard() {
     return STATUS_OPTIONS.filter((s) => s.toLowerCase().includes(q));
   }, [statusSearchQuery, theaterForm.status]);
 
-  // Searchable dropdown filtered options for Add Showtime form (only Active theatres)
+  // Searchable dropdown filtered options for Add Showtime form (only Active theatres; city filtered by backend)
   const filteredShowtimeTheaters = useMemo(() => {
-    return theaters.filter((t) => {
-      const isActive = String(t.status || 'ACTIVE').trim().toUpperCase() === 'ACTIVE';
-      if (!isActive) return false;
-      if (!showtimeForm.city_id) return true;
-      return String(t.city_id) === String(showtimeForm.city_id);
-    });
-  }, [theaters, showtimeForm.city_id]);
+    return theaters.filter(
+      (t) => String(t.status || 'ACTIVE').trim().toUpperCase() === 'ACTIVE'
+    );
+  }, [theaters]);
 
   const searchedShowtimeCities = useMemo(() => {
     const q = stCitySearchQuery.trim().toLowerCase();
@@ -1314,8 +1279,8 @@ export default function AdminDashboard() {
   }, [cityFilterSearch, visibleFilterCities.length, theaterFilterSearch]);
 
   const theaterRangeStart =
-    filteredTheaters.length === 0 ? 0 : (theaterPage - 1) * THEATERS_PER_PAGE + 1;
-  const theaterRangeEnd = Math.min(theaterPage * THEATERS_PER_PAGE, filteredTheaters.length);
+    totalTheaters === 0 ? 0 : (theaterPage - 1) * THEATERS_PER_PAGE + 1;
+  const theaterRangeEnd = Math.min(theaterPage * THEATERS_PER_PAGE, totalTheaters);
 
   return (
     <div>
@@ -1336,7 +1301,7 @@ export default function AdminDashboard() {
             onClick={() => switchTab('movies')}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Film size={15} /> Movie Management ({movies.length})
+              <Film size={15} /> Movie Management ({totalMovies})
             </span>
           </button>
           <button
@@ -1345,7 +1310,7 @@ export default function AdminDashboard() {
             onClick={() => switchTab('theaters')}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Building2 size={15} /> Theatre & Cities ({theaters.length})
+              <Building2 size={15} /> Theatre & Cities ({totalTheaters})
             </span>
           </button>
           <button
@@ -1379,8 +1344,8 @@ export default function AdminDashboard() {
               </button>
             </div>
 
-            {/* Search & Sort Filter Bar for Movies */}
-            {movies.length > 0 && (
+            {/* Search & Sort Filter Bar for Movies (Backend-driven) */}
+            {(totalMovies > 0 || movieListSearch.trim() !== '') && (
               <div
                 className="cities-strip-bar"
                 style={{
@@ -1461,7 +1426,7 @@ export default function AdminDashboard() {
               </div>
             )}
 
-            {movies.length === 0 ? (
+            {totalMovies === 0 && movieListSearch.trim() === '' ? (
               <div className="admin-empty-box">
                 <Film size={34} color="#e93578" style={{ marginBottom: '0.5rem' }} />
                 <h3>No movies added yet</h3>
@@ -1472,7 +1437,7 @@ export default function AdminDashboard() {
                   + Add New Movie
                 </button>
               </div>
-            ) : filteredAndSortedMovies.length === 0 ? (
+            ) : movies.length === 0 ? (
               <div className="admin-empty-box">
                 <Film size={34} color="#e93578" style={{ marginBottom: '0.5rem' }} />
                 <h3>Movie "{movieListSearch.trim()}" not found</h3>
@@ -1490,7 +1455,7 @@ export default function AdminDashboard() {
             ) : (
               <>
                 <div className="admin-card-list">
-                  {paginatedMovies.map((m) => {
+                  {movies.map((m) => {
                     const badge = getMovieBadge(m);
                     const showsCount = allShowtimes.filter(
                       (s) => String(s.movie_id) === String(m.id)
@@ -1590,7 +1555,7 @@ export default function AdminDashboard() {
                   >
                     <span style={{ fontSize: '0.82rem', color: '#6b7280', fontWeight: 500 }}>
                       Showing <strong>{movieRangeStart}</strong>–<strong>{movieRangeEnd}</strong> of{' '}
-                      <strong>{filteredAndSortedMovies.length}</strong> movies
+                      <strong>{totalMovies}</strong> movies
                     </span>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
@@ -2256,7 +2221,7 @@ export default function AdminDashboard() {
                       color: selectedStateFilter === 'ALL' ? '#fff' : '#111827',
                     }}
                   >
-                    All States ({theaters.length})
+                    All States
                   </button>
 
                   {uniqueStates.map((st) => {
@@ -2349,7 +2314,7 @@ export default function AdminDashboard() {
               </div>
             )}
 
-            {theaters.length === 0 ? (
+            {totalTheaters === 0 && !hasActiveFilter ? (
               <div className="admin-empty-box">
                 <Building2 size={34} color="#e93578" style={{ marginBottom: '0.5rem' }} />
                 <h3>No theatres added yet</h3>
@@ -2360,7 +2325,7 @@ export default function AdminDashboard() {
                   + Add New Theatre
                 </button>
               </div>
-            ) : filteredTheaters.length === 0 ? (
+            ) : theaters.length === 0 ? (
               <div className="admin-empty-box">
                 <Building2 size={34} color="#e93578" style={{ marginBottom: '0.5rem' }} />
                 <h3>{emptyResultHeading}</h3>
@@ -2383,7 +2348,7 @@ export default function AdminDashboard() {
             ) : (
               <>
                 <div className="admin-card-list">
-                  {paginatedTheaters.map((t) => {
+                  {theaters.map((t) => {
                     const city = cityMap[String(t.city_id)];
                     const statusLabel = formatTheaterStatusLabel(t.status);
                     const isTheaterActive = statusLabel === 'Active';
@@ -2532,7 +2497,7 @@ export default function AdminDashboard() {
                   >
                     <span style={{ fontSize: '0.82rem', color: '#6b7280', fontWeight: 500 }}>
                       Showing <strong>{theaterRangeStart}</strong>–<strong>{theaterRangeEnd}</strong> of{' '}
-                      <strong>{filteredTheaters.length}</strong> theatres
+                      <strong>{totalTheaters}</strong> theatres
                     </span>
 
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
