@@ -16,6 +16,8 @@ import {
   X,
   Image as ImageIcon,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Search,
 } from 'lucide-react';
 import api from '../api/axios';
@@ -25,6 +27,9 @@ import { useCity } from '../context/CityContext';
 const normalizeId = (val) => (/^\d+$/.test(String(val)) ? Number(val) : val);
 
 const getTodayDate = () => new Date().toISOString().slice(0, 10);
+
+const MOVIES_PER_PAGE = 10;
+const THEATERS_PER_PAGE = 10;
 
 const LANGUAGE_OPTIONS = ['Hindi', 'English', 'Tamil', 'Telugu', 'Spanish', 'German', 'French'];
 const GENRE_OPTIONS = ['Action', 'Drama', 'Thriller', 'Sci-Fi', 'Comedy', 'Romance', 'Adventure'];
@@ -72,6 +77,14 @@ const INDIAN_STATES_AND_UTS = [
 const formatTheaterStatusLabel = (rawStatus) =>
   String(rawStatus || 'ACTIVE').trim().toUpperCase() === 'INACTIVE' ? 'Inactive' : 'Active';
 
+const getCreatedTimestamp = (item) => {
+  if (item?.created_at) {
+    const ms = new Date(item.created_at).getTime();
+    if (!Number.isNaN(ms)) return ms;
+  }
+  return null;
+};
+
 export default function AdminDashboard() {
   const { user } = useAuth();
   const { refreshCities } = useCity();
@@ -85,11 +98,24 @@ export default function AdminDashboard() {
   const [allShowtimes, setAllShowtimes] = useState([]);
   const [screens, setScreens] = useState([]);
 
-  // Theatre list filters & search inputs (State, City, Theatre Name)
+  // Movie list search, sort & pagination state
+  const [movieListSearch, setMovieListSearch] = useState('');
+  const [movieSort, setMovieSort] = useState('latest_created'); // 'latest_created' (default) | 'first_created' | 'alpha'
+  const [moviePage, setMoviePage] = useState(1);
+
+  // Theatre list filters, search, sort & pagination state
   const [selectedStateFilter, setSelectedStateFilter] = useState('ALL');
   const [selectedCityFilter, setSelectedCityFilter] = useState('ALL');
   const [cityFilterSearch, setCityFilterSearch] = useState('');
   const [theaterFilterSearch, setTheaterFilterSearch] = useState('');
+  const [theaterSort, setTheaterSort] = useState('alpha'); // 'alpha' (default) | 'latest'
+  const [theaterPage, setTheaterPage] = useState(1);
+
+  // Showtime list search & city filter state
+  const [showtimeMovieSearch, setShowtimeMovieSearch] = useState('');
+  const [showtimeTheaterSearch, setShowtimeTheaterSearch] = useState('');
+  const [showtimeCitySearch, setShowtimeCitySearch] = useState('');
+  const [showtimeCityFilter, setShowtimeCityFilter] = useState('ALL');
 
   // Searchable combobox state for Movie Form (Genre & Language)
   const [genreSearchQuery, setGenreSearchQuery] = useState('');
@@ -115,7 +141,6 @@ export default function AdminDashboard() {
   const [openMenuId, setOpenMenuId] = useState(null);
   const [snackbar, setSnackbar] = useState({ type: '', text: '' });
   const [confirmModal, setConfirmModal] = useState(null);
-  // confirmModal shape: { mode: 'delete' | 'archive', entity: 'movie' | 'theater' | 'showtime', item }
   const [processingConfirm, setProcessingConfirm] = useState(false);
   const [duplicateMovieTitle, setDuplicateMovieTitle] = useState('');
   const [duplicateTheaterMsg, setDuplicateTheaterMsg] = useState('');
@@ -126,7 +151,7 @@ export default function AdminDashboard() {
   const [modalStateSearchQuery, setModalStateSearchQuery] = useState('');
   const [modalStateDropdownOpen, setModalStateDropdownOpen] = useState(false);
 
-  // Movie Form State (Add / Edit) — genres & languages start empty
+  // Movie Form State (Add / Edit)
   const [editingMovieId, setEditingMovieId] = useState(null);
   const [movieForm, setMovieForm] = useState({
     title: '',
@@ -184,7 +209,6 @@ export default function AdminDashboard() {
     }, 4000);
   };
 
-  // Close 3-dot popovers on outside click
   useEffect(() => {
     const closeMenus = () => setOpenMenuId(null);
     window.addEventListener('click', closeMenus);
@@ -213,7 +237,6 @@ export default function AdminDashboard() {
       setCities(cityList);
       setTheaters(theaterList);
 
-      // Load showtimes across movies so Schedule Showtimes & movie show counts stay accurate
       if (movieList.length > 0) {
         const stResults = await Promise.all(
           movieList.map((m) =>
@@ -286,6 +309,63 @@ export default function AdminDashboard() {
     return map;
   }, [cities]);
 
+  // Filtered & Sorted Movies List (Default: Latest Created)
+  const filteredAndSortedMovies = useMemo(() => {
+    const q = movieListSearch.trim().toLowerCase();
+    const indexed = movies.map((m, idx) => ({ item: m, idx }));
+
+    const filtered = q
+      ? indexed.filter(({ item: m }) => {
+          const title = String(m.title || '').toLowerCase();
+          const genres = (m.genres || []).join(' ').toLowerCase();
+          const langs = (m.languages || []).join(' ').toLowerCase();
+          return title.includes(q) || genres.includes(q) || langs.includes(q);
+        })
+      : indexed;
+
+    const sorted = [...filtered].sort((a, b) => {
+      if (movieSort === 'alpha') {
+        return String(a.item.title || '').localeCompare(String(b.item.title || ''), undefined, {
+          sensitivity: 'base',
+        });
+      }
+      if (movieSort === 'first_created') {
+        const timeA = getCreatedTimestamp(a.item);
+        const timeB = getCreatedTimestamp(b.item);
+        if (timeA !== null && timeB !== null && timeA !== timeB) {
+          return timeA - timeB;
+        }
+        return a.idx - b.idx;
+      }
+      // Default: 'latest_created' (newest created first)
+      const timeA = getCreatedTimestamp(a.item);
+      const timeB = getCreatedTimestamp(b.item);
+      if (timeA !== null && timeB !== null && timeA !== timeB) {
+        return timeB - timeA;
+      }
+      return b.idx - a.idx;
+    });
+
+    return sorted.map((entry) => entry.item);
+  }, [movies, movieListSearch, movieSort]);
+
+  // Reset movie pagination to page 1 whenever search or sort changes
+  useEffect(() => {
+    setMoviePage(1);
+  }, [movieListSearch, movieSort]);
+
+  const totalMoviePages = Math.max(1, Math.ceil(filteredAndSortedMovies.length / MOVIES_PER_PAGE));
+
+  const paginatedMovies = useMemo(() => {
+    const safePage = Math.min(moviePage, totalMoviePages);
+    const startIdx = (safePage - 1) * MOVIES_PER_PAGE;
+    return filteredAndSortedMovies.slice(startIdx, startIdx + MOVIES_PER_PAGE);
+  }, [filteredAndSortedMovies, moviePage, totalMoviePages]);
+
+  const movieRangeStart =
+    filteredAndSortedMovies.length === 0 ? 0 : (moviePage - 1) * MOVIES_PER_PAGE + 1;
+  const movieRangeEnd = Math.min(moviePage * MOVIES_PER_PAGE, filteredAndSortedMovies.length);
+
   // Unique normalized states from cities list (for Theatre Filter Bar)
   const uniqueStates = useMemo(() => {
     const seen = new Map();
@@ -315,7 +395,7 @@ export default function AdminDashboard() {
     );
   }, [languageSearchQuery, movieForm.languages]);
 
-  // Searchable States list for Add City Modal (All 36 Indian States & UTs)
+  // Searchable States list for Add City Modal
   const searchedModalStates = useMemo(() => {
     const q = modalStateSearchQuery.trim().toLowerCase();
     if (!q) return INDIAN_STATES_AND_UTS;
@@ -337,12 +417,14 @@ export default function AdminDashboard() {
     });
   }, [cities, selectedStateFilter, cityFilterSearch]);
 
-  // Filtered theatres based on selected State, City, City Search, and Theatre Search
+  // Filtered & Sorted Theatres (Default Alphabetical + Latest Created option)
   const filteredTheaters = useMemo(() => {
     const cityQ = cityFilterSearch.trim().toLowerCase();
     const theaterQ = theaterFilterSearch.trim().toLowerCase();
 
-    return theaters.filter((t) => {
+    const indexed = theaters.map((t, idx) => ({ item: t, idx }));
+
+    const filtered = indexed.filter(({ item: t }) => {
       const matchedCity =
         cityMap[String(t.city_id)] ||
         cities.find(
@@ -376,6 +458,23 @@ export default function AdminDashboard() {
 
       return matchesState && matchesCity && matchesCitySearch && matchesTheaterSearch;
     });
+
+    const sorted = [...filtered].sort((a, b) => {
+      if (theaterSort === 'latest') {
+        const timeA = getCreatedTimestamp(a.item);
+        const timeB = getCreatedTimestamp(b.item);
+        if (timeA !== null && timeB !== null && timeA !== timeB) {
+          return timeB - timeA;
+        }
+        return b.idx - a.idx;
+      }
+      // Default: 'alpha'
+      return String(a.item.name || '').localeCompare(String(b.item.name || ''), undefined, {
+        sensitivity: 'base',
+      });
+    });
+
+    return sorted.map((entry) => entry.item);
   }, [
     theaters,
     cityMap,
@@ -384,14 +483,33 @@ export default function AdminDashboard() {
     selectedCityFilter,
     cityFilterSearch,
     theaterFilterSearch,
+    theaterSort,
   ]);
+
+  // Reset theater pagination to page 1 whenever filters or sort change
+  useEffect(() => {
+    setTheaterPage(1);
+  }, [
+    selectedStateFilter,
+    selectedCityFilter,
+    cityFilterSearch,
+    theaterFilterSearch,
+    theaterSort,
+  ]);
+
+  const totalTheaterPages = Math.max(1, Math.ceil(filteredTheaters.length / THEATERS_PER_PAGE));
+
+  const paginatedTheaters = useMemo(() => {
+    const safePage = Math.min(theaterPage, totalTheaterPages);
+    const startIdx = (safePage - 1) * THEATERS_PER_PAGE;
+    return filteredTheaters.slice(startIdx, startIdx + THEATERS_PER_PAGE);
+  }, [filteredTheaters, theaterPage, totalTheaterPages]);
 
   const searchedCities = useMemo(() => {
     const q = citySearchQuery.trim().toLowerCase();
     const selectedCityName = String(cityMap[String(theaterForm.city_id)]?.name || '')
       .trim()
       .toLowerCase();
-    // If the input matches the currently selected city, show all cities so user can switch freely
     if (!q || (selectedCityName && q === selectedCityName)) return cities;
     return cities.filter(
       (c) =>
@@ -422,7 +540,6 @@ export default function AdminDashboard() {
     const selectedStCityName = String(cityMap[String(showtimeForm.city_id)]?.name || '')
       .trim()
       .toLowerCase();
-    // Show all cities when opened with an already-selected city so user can switch to another city
     if (!q || (selectedStCityName && q === selectedStCityName)) return cities;
     return cities.filter(
       (c) =>
@@ -448,7 +565,7 @@ export default function AdminDashboard() {
     );
   }, [filteredShowtimeTheaters, stTheaterSearchQuery, showtimeForm.theater_id]);
 
-  // Group showtimes by movie + theater for the Figma Schedule Showtimes cards
+  // Group showtimes by movie + theater, and apply Movie, Theatre, and City search/filters
   const groupedShowtimeCards = useMemo(() => {
     const theaterById = {};
     theaters.forEach((t) => {
@@ -467,8 +584,8 @@ export default function AdminDashboard() {
       const matchedCity = matchedTheater
         ? cityMap[String(matchedTheater.city_id)]
         : null;
-      const resolvedCityName =
-        st.city_name || matchedCity?.name || '';
+      const resolvedCityId = String(st.city_id || matchedTheater?.city_id || matchedCity?.id || '');
+      const resolvedCityName = st.city_name || matchedCity?.name || '';
 
       const key = `${st.movie_id}_${st.theater_id || st.theater_name || st.screen_id}`;
       if (!groups[key]) {
@@ -478,6 +595,7 @@ export default function AdminDashboard() {
           movie_title: st.movie_title || 'Untitled Movie',
           movie_poster: st.movie_poster || '',
           theater_name: st.theater_name || 'Cinema Hall',
+          city_id: resolvedCityId,
           city_name: resolvedCityName,
           languages: st.movie_languages || [st.language],
           slots: [],
@@ -489,8 +607,39 @@ export default function AdminDashboard() {
         groups[key].allArchived = false;
       }
     });
-    return Object.values(groups);
-  }, [allShowtimes, theaters, cityMap]);
+
+    const movieQ = showtimeMovieSearch.trim().toLowerCase();
+    const theaterQ = showtimeTheaterSearch.trim().toLowerCase();
+    const cityQ = showtimeCitySearch.trim().toLowerCase();
+
+    return Object.values(groups)
+      .map((card) => ({
+        ...card,
+        slots: [...card.slots].sort(
+          (a, b) => new Date(a.start_time).getTime() - new Date(b.start_time).getTime()
+        ),
+      }))
+      .filter((card) => {
+        const matchesMovie =
+          !movieQ || String(card.movie_title || '').toLowerCase().includes(movieQ);
+        const matchesTheater =
+          !theaterQ || String(card.theater_name || '').toLowerCase().includes(theaterQ);
+        const matchesCitySearch =
+          !cityQ || String(card.city_name || '').toLowerCase().includes(cityQ);
+        const matchesCityDropdown =
+          showtimeCityFilter === 'ALL' || String(card.city_id) === String(showtimeCityFilter);
+
+        return matchesMovie && matchesTheater && matchesCitySearch && matchesCityDropdown;
+      });
+  }, [
+    allShowtimes,
+    theaters,
+    cityMap,
+    showtimeMovieSearch,
+    showtimeTheaterSearch,
+    showtimeCitySearch,
+    showtimeCityFilter,
+  ]);
 
   const BUFFER_MINS = 20;
 
@@ -725,7 +874,6 @@ export default function AdminDashboard() {
 
     const trimmedTitle = movieForm.title.trim();
 
-    // Check if a movie with the same title already exists
     const duplicateMovie = movies.find(
       (m) =>
         String(m.title || '').trim().toLowerCase() === trimmedTitle.toLowerCase() &&
@@ -1120,7 +1268,6 @@ export default function AdminDashboard() {
     }
   };
 
-  // Helper for Movie status badge matching Figma
   const getMovieBadge = (movie) => {
     const tag = String(movie.section_tag || '').toLowerCase();
     if (tag === 'upcoming') return { label: 'Upcoming', cls: 'upcoming' };
@@ -1133,6 +1280,14 @@ export default function AdminDashboard() {
     setSelectedCityFilter('ALL');
     setCityFilterSearch('');
     setTheaterFilterSearch('');
+    setTheaterPage(1);
+  };
+
+  const resetAllShowtimeFilters = () => {
+    setShowtimeMovieSearch('');
+    setShowtimeTheaterSearch('');
+    setShowtimeCitySearch('');
+    setShowtimeCityFilter('ALL');
   };
 
   const selectedCityObj = cityMap[String(theaterForm.city_id)];
@@ -1141,6 +1296,12 @@ export default function AdminDashboard() {
     selectedCityFilter !== 'ALL' ||
     cityFilterSearch.trim() !== '' ||
     theaterFilterSearch.trim() !== '';
+
+  const hasActiveShowtimeFilter =
+    showtimeMovieSearch.trim() !== '' ||
+    showtimeTheaterSearch.trim() !== '' ||
+    showtimeCitySearch.trim() !== '' ||
+    showtimeCityFilter !== 'ALL';
 
   const emptyResultHeading = useMemo(() => {
     if (cityFilterSearch.trim() && visibleFilterCities.length === 0) {
@@ -1152,9 +1313,13 @@ export default function AdminDashboard() {
     return 'Theatre not found';
   }, [cityFilterSearch, visibleFilterCities.length, theaterFilterSearch]);
 
+  const theaterRangeStart =
+    filteredTheaters.length === 0 ? 0 : (theaterPage - 1) * THEATERS_PER_PAGE + 1;
+  const theaterRangeEnd = Math.min(theaterPage * THEATERS_PER_PAGE, filteredTheaters.length);
+
   return (
     <div>
-      {/* Top-Center Green Snackbar Toast */}
+      {/* Top-Center Snackbar Toast */}
       {snackbar.text && (
         <div className={`figma-snackbar ${snackbar.type === 'error' ? 'error' : 'success'}`}>
           {snackbar.type === 'error' ? <AlertCircle size={18} /> : <CheckCircle2 size={18} />}
@@ -1214,6 +1379,88 @@ export default function AdminDashboard() {
               </button>
             </div>
 
+            {/* Search & Sort Filter Bar for Movies */}
+            {movies.length > 0 && (
+              <div
+                className="cities-strip-bar"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.75rem',
+                  flexWrap: 'wrap',
+                  marginBottom: '1rem',
+                }}
+              >
+                <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: '420px' }}>
+                  <Search
+                    size={15}
+                    color="#9ca3af"
+                    style={{
+                      position: 'absolute',
+                      left: '0.75rem',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      pointerEvents: 'none',
+                    }}
+                  />
+                  <input
+                    type="text"
+                    className="input"
+                    placeholder="Search movies by title, genre, or language..."
+                    value={movieListSearch}
+                    onChange={(e) => setMovieListSearch(e.target.value)}
+                    style={{
+                      paddingLeft: '2.1rem',
+                      paddingRight: movieListSearch ? '2rem' : '0.75rem',
+                      fontSize: '0.84rem',
+                    }}
+                  />
+                  {movieListSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setMovieListSearch('')}
+                      aria-label="Clear movie search"
+                      style={{
+                        position: 'absolute',
+                        right: '0.65rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        background: 'none',
+                        border: 'none',
+                        color: '#6b7280',
+                        cursor: 'pointer',
+                        fontSize: '1rem',
+                        lineHeight: 1,
+                      }}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <label
+                    htmlFor="movie-sort-select"
+                    style={{ fontSize: '0.8rem', fontWeight: 700, color: '#6b7280' }}
+                  >
+                    Sort by:
+                  </label>
+                  <select
+                    id="movie-sort-select"
+                    className="input"
+                    value={movieSort}
+                    onChange={(e) => setMovieSort(e.target.value)}
+                    style={{ width: 'auto', minWidth: '170px', fontSize: '0.84rem' }}
+                  >
+                    <option value="latest_created">Latest Created</option>
+                    <option value="first_created">First Created</option>
+                    <option value="alpha">Alphabetical (A–Z)</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
             {movies.length === 0 ? (
               <div className="admin-empty-box">
                 <Film size={34} color="#e93578" style={{ marginBottom: '0.5rem' }} />
@@ -1225,89 +1472,176 @@ export default function AdminDashboard() {
                   + Add New Movie
                 </button>
               </div>
+            ) : filteredAndSortedMovies.length === 0 ? (
+              <div className="admin-empty-box">
+                <Film size={34} color="#e93578" style={{ marginBottom: '0.5rem' }} />
+                <h3>Movie "{movieListSearch.trim()}" not found</h3>
+                <p style={{ color: '#6b7280', fontSize: '0.86rem', margin: '0.3rem 0 1rem' }}>
+                  No movies matched your search query.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={() => setMovieListSearch('')}
+                >
+                  Clear Search
+                </button>
+              </div>
             ) : (
-              <div className="admin-card-list">
-                {movies.map((m) => {
-                  const badge = getMovieBadge(m);
-                  const showsCount = allShowtimes.filter(
-                    (s) => String(s.movie_id) === String(m.id)
-                  ).length;
+              <>
+                <div className="admin-card-list">
+                  {paginatedMovies.map((m) => {
+                    const badge = getMovieBadge(m);
+                    const showsCount = allShowtimes.filter(
+                      (s) => String(s.movie_id) === String(m.id)
+                    ).length;
 
-                  return (
-                    <div key={m.id} className="admin-row-card">
-                      <div className="admin-row-left">
-                        <img
-                          src={
-                            m.poster_url ||
-                            `https://placehold.co/120x160/111827/e93578?text=${encodeURIComponent(
-                              m.title
-                            )}`
-                          }
-                          alt={m.title}
-                          className="admin-movie-thumb"
-                        />
+                    return (
+                      <div key={m.id} className="admin-row-card">
+                        <div className="admin-row-left">
+                          <img
+                            src={
+                              m.poster_url ||
+                              `https://placehold.co/120x160/111827/e93578?text=${encodeURIComponent(
+                                m.title
+                              )}`
+                            }
+                            alt={m.title}
+                            className="admin-movie-thumb"
+                          />
 
-                        <div>
-                          <div className="admin-pill-row">
-                            <span className={`status-pill ${badge.cls}`}>{badge.label}</span>
-                            <span className="meta-count-pill">Shows Added : {showsCount}</span>
-                          </div>
+                          <div>
+                            <div className="admin-pill-row">
+                              <span className={`status-pill ${badge.cls}`}>{badge.label}</span>
+                              <span className="meta-count-pill">Shows Added : {showsCount}</span>
+                            </div>
 
-                          <div className="admin-row-title">{m.title}</div>
+                            <div className="admin-row-title">{m.title}</div>
 
-                          <div className="admin-chip-row">
-                            {(m.languages || []).map((lang) => (
-                              <span key={lang} className="tiny-tag-chip">
-                                {lang}
-                              </span>
-                            ))}
-                          </div>
+                            <div className="admin-chip-row">
+                              {(m.languages || []).map((lang) => (
+                                <span key={lang} className="tiny-tag-chip">
+                                  {lang}
+                                </span>
+                              ))}
+                            </div>
 
-                          <div className="admin-row-sub">
-                            {(m.genres || []).join(', ')} • {m.certificate} • {m.duration_mins}m
+                            <div className="admin-row-sub">
+                              {(m.genres || []).join(', ')} • {m.certificate} • {m.duration_mins}m
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      <div
-                        className="admin-kebab-wrap"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setOpenMenuId(openMenuId === `m-${m.id}` ? null : `m-${m.id}`);
-                        }}
+                        <div
+                          className="admin-kebab-wrap"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenMenuId(openMenuId === `m-${m.id}` ? null : `m-${m.id}`);
+                          }}
+                        >
+                          <button type="button" className="kebab-btn" aria-label="Actions">
+                            <MoreVertical size={18} />
+                          </button>
+
+                          {openMenuId === `m-${m.id}` && (
+                            <div className="admin-popover-menu">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  openEditMovieForm(m);
+                                }}
+                              >
+                                <Pencil size={14} /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="danger"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  setConfirmModal({ mode: 'delete', entity: 'movie', item: m });
+                                }}
+                              >
+                                <Trash2 size={14} /> Delete
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Pagination Bar (10 Movies per Page) */}
+                {totalMoviePages > 1 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '0.75rem',
+                      marginTop: '1.25rem',
+                      padding: '0.75rem 1rem',
+                      backgroundColor: '#fff',
+                      border: '1px solid #e5e7eb',
+                      borderRadius: '10px',
+                    }}
+                  >
+                    <span style={{ fontSize: '0.82rem', color: '#6b7280', fontWeight: 500 }}>
+                      Showing <strong>{movieRangeStart}</strong>–<strong>{movieRangeEnd}</strong> of{' '}
+                      <strong>{filteredAndSortedMovies.length}</strong> movies
+                    </span>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={moviePage <= 1}
+                        onClick={() => setMoviePage((p) => Math.max(1, p - 1))}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
                       >
-                        <button type="button" className="kebab-btn" aria-label="Actions">
-                          <MoreVertical size={18} />
-                        </button>
+                        <ChevronLeft size={14} /> Prev
+                      </button>
 
-                        {openMenuId === `m-${m.id}` && (
-                          <div className="admin-popover-menu">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                openEditMovieForm(m);
-                              }}
-                            >
-                              <Pencil size={14} /> Edit
-                            </button>
-                            <button
-                              type="button"
-                              className="danger"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                setConfirmModal({ mode: 'delete', entity: 'movie', item: m });
-                              }}
-                            >
-                              <Trash2 size={14} /> Delete
-                            </button>
-                          </div>
-                        )}
-                      </div>
+                      {Array.from({ length: totalMoviePages }, (_, i) => i + 1).map((pageNum) => {
+                        const isActivePage = pageNum === moviePage;
+                        return (
+                          <button
+                            key={pageNum}
+                            type="button"
+                            onClick={() => setMoviePage(pageNum)}
+                            style={{
+                              minWidth: '32px',
+                              height: '32px',
+                              padding: '0 0.5rem',
+                              borderRadius: '8px',
+                              border: `1px solid ${isActivePage ? '#e93578' : '#e5e7eb'}`,
+                              backgroundColor: isActivePage ? '#e93578' : '#fff',
+                              color: isActivePage ? '#fff' : '#111827',
+                              fontWeight: isActivePage ? 700 : 500,
+                              fontSize: '0.82rem',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {pageNum}
+                          </button>
+                        );
+                      })}
+
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={moviePage >= totalMoviePages}
+                        onClick={() => setMoviePage((p) => Math.min(totalMoviePages, p + 1))}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
+                      >
+                        Next <ChevronRight size={14} />
+                      </button>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                )}
+              </>
             )}
           </>
         )}
@@ -1752,17 +2086,17 @@ export default function AdminDashboard() {
               </div>
             </div>
 
-            {/* Live Search Inputs + State & City Filter Bar */}
+            {/* Live Search Inputs + Sort Dropdown + State & City Filter Bar */}
             {cities.length > 0 && (
               <div
                 className="cities-strip-bar"
                 style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.75rem' }}
               >
-                {/* Row 1: Search City & Search Theatre Inputs */}
+                {/* Row 1: Search City, Search Theatre & Sort Dropdown */}
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
                     gap: '0.65rem',
                     width: '100%',
                   }}
@@ -1866,6 +2200,31 @@ export default function AdminDashboard() {
                         ×
                       </button>
                     )}
+                  </div>
+
+                  {/* Sort Filter Dropdown (Default: Alphabetical) */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <label
+                      htmlFor="theater-sort-select"
+                      style={{
+                        fontSize: '0.8rem',
+                        fontWeight: 700,
+                        color: '#6b7280',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      Sort by:
+                    </label>
+                    <select
+                      id="theater-sort-select"
+                      className="input"
+                      value={theaterSort}
+                      onChange={(e) => setTheaterSort(e.target.value)}
+                      style={{ fontSize: '0.84rem' }}
+                    >
+                      <option value="alpha">Alphabetical (A–Z)</option>
+                      <option value="latest">Latest Created</option>
+                    </select>
                   </div>
                 </div>
 
@@ -2022,137 +2381,209 @@ export default function AdminDashboard() {
                 </div>
               </div>
             ) : (
-              <div className="admin-card-list">
-                {filteredTheaters.map((t) => {
-                  const city = cityMap[String(t.city_id)];
-                  const statusLabel = formatTheaterStatusLabel(t.status);
-                  const isTheaterActive = statusLabel === 'Active';
-                  const theaterShows = allShowtimes.filter(
-                    (s) =>
-                      String(s.theater_id) === String(t.id) ||
-                      String(s.theater_name || '').toLowerCase() ===
-                        String(t.name || '').toLowerCase()
-                  );
-                  const uniqueMovieTitles = [
-                    ...new Set(theaterShows.map((s) => s.movie_title).filter(Boolean)),
-                  ];
+              <>
+                <div className="admin-card-list">
+                  {paginatedTheaters.map((t) => {
+                    const city = cityMap[String(t.city_id)];
+                    const statusLabel = formatTheaterStatusLabel(t.status);
+                    const isTheaterActive = statusLabel === 'Active';
+                    const theaterShows = allShowtimes.filter(
+                      (s) =>
+                        String(s.theater_id) === String(t.id) ||
+                        String(s.theater_name || '').toLowerCase() ===
+                          String(t.name || '').toLowerCase()
+                    );
+                    const uniqueMovieTitles = [
+                      ...new Set(theaterShows.map((s) => s.movie_title).filter(Boolean)),
+                    ];
 
-                  return (
-                    <div key={t.id} className="admin-row-card">
-                      <div className="admin-row-left">
-                        {t.logo_url ? (
-                          <img src={t.logo_url} alt={t.name} className="admin-theatre-circle-img" />
-                        ) : (
-                          <div className="admin-theatre-circle-fallback">
-                            {String(t.name || 'TH').slice(0, 3).toUpperCase()}
-                          </div>
-                        )}
+                    return (
+                      <div key={t.id} className="admin-row-card">
+                        <div className="admin-row-left">
+                          {t.logo_url ? (
+                            <img src={t.logo_url} alt={t.name} className="admin-theatre-circle-img" />
+                          ) : (
+                            <div className="admin-theatre-circle-fallback">
+                              {String(t.name || 'TH').slice(0, 3).toUpperCase()}
+                            </div>
+                          )}
 
-                        <div>
-                          <div className="admin-pill-row">
-                            <span className="admin-row-title" style={{ marginBottom: 0 }}>
-                              {t.name}
-                            </span>
-                            <span
-                              className={`status-pill ${
-                                isTheaterActive ? 'now-showing' : 'expired'
-                              }`}
-                            >
-                              {statusLabel}
-                            </span>
-                            <button
-                              type="button"
-                              className="meta-count-pill clickable"
-                              onClick={() => openManageScreens(t)}
-                              title="Configure screens & seats"
-                            >
-                              Configure Screens & Seats
-                            </button>
-                          </div>
-
-                          <div
-                            className="admin-row-sub"
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: '0.3rem',
-                              marginTop: '0.3rem',
-                            }}
-                          >
-                            <MapPin size={13} color="#6b7280" />
-                            <span>
-                              {t.address}
-                              {city ? `, ${city.name}` : ''}
-                              {city?.state ? ` (${city.state})` : ''}
-                            </span>
-                          </div>
-
-                          <div className="admin-chip-row" style={{ marginTop: '0.4rem' }}>
-                            {uniqueMovieTitles.length > 0 ? (
-                              uniqueMovieTitles.map((title) => (
-                                <span key={title} className="tiny-tag-chip">
-                                  {title}
-                                </span>
-                              ))
-                            ) : (
-                              <span className="tiny-tag-chip">
-                                {isTheaterActive
-                                  ? 'Ready for showtimes'
-                                  : 'Hidden from showtimes (Inactive)'}
+                          <div>
+                            <div className="admin-pill-row">
+                              <span className="admin-row-title" style={{ marginBottom: 0 }}>
+                                {t.name}
                               </span>
-                            )}
+                              <span
+                                className={`status-pill ${
+                                  isTheaterActive ? 'now-showing' : 'expired'
+                                }`}
+                              >
+                                {statusLabel}
+                              </span>
+                              <button
+                                type="button"
+                                className="meta-count-pill clickable"
+                                onClick={() => openManageScreens(t)}
+                                title="Configure screens & seats"
+                              >
+                                Configure Screens & Seats
+                              </button>
+                            </div>
+
+                            <div
+                              className="admin-row-sub"
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                gap: '0.3rem',
+                                marginTop: '0.3rem',
+                              }}
+                            >
+                              <MapPin size={13} color="#6b7280" />
+                              <span>
+                                {t.address}
+                                {city ? `, ${city.name}` : ''}
+                                {city?.state ? ` (${city.state})` : ''}
+                              </span>
+                            </div>
+
+                            <div className="admin-chip-row" style={{ marginTop: '0.4rem' }}>
+                              {uniqueMovieTitles.length > 0 ? (
+                                uniqueMovieTitles.map((title) => (
+                                  <span key={title} className="tiny-tag-chip">
+                                    {title}
+                                  </span>
+                                ))
+                              ) : (
+                                <span className="tiny-tag-chip">
+                                  {isTheaterActive
+                                    ? 'Ready for showtimes'
+                                    : 'Hidden from showtimes (Inactive)'}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      <div
-                        className="admin-kebab-wrap"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setOpenMenuId(openMenuId === `t-${t.id}` ? null : `t-${t.id}`);
-                        }}
+                        <div
+                          className="admin-kebab-wrap"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setOpenMenuId(openMenuId === `t-${t.id}` ? null : `t-${t.id}`);
+                          }}
+                        >
+                          <button type="button" className="kebab-btn" aria-label="Actions">
+                            <MoreVertical size={18} />
+                          </button>
+
+                          {openMenuId === `t-${t.id}` && (
+                            <div className="admin-popover-menu">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  openManageScreens(t);
+                                }}
+                              >
+                                <Monitor size={14} /> Screens & Seats
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  openEditTheaterForm(t);
+                                }}
+                              >
+                                <Pencil size={14} /> Edit
+                              </button>
+                              <button
+                                type="button"
+                                className="danger"
+                                onClick={() => {
+                                  setOpenMenuId(null);
+                                  setConfirmModal({ mode: 'delete', entity: 'theater', item: t });
+                                }}
+                              >
+                                <Trash2 size={14} /> Delete
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Pagination Bar (10 Theatres per Page) */}
+                {totalTheaterPages > 1 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      flexWrap: 'wrap',
+                      gap: '0.75rem',
+                      marginTop: '1.25rem',
+                      padding: '0.75rem 1rem',
+                      backgroundColor: '#fff',
+                      border: '1px solid #e5e7eb',
+                      borderRadius: '10px',
+                    }}
+                  >
+                    <span style={{ fontSize: '0.82rem', color: '#6b7280', fontWeight: 500 }}>
+                      Showing <strong>{theaterRangeStart}</strong>–<strong>{theaterRangeEnd}</strong> of{' '}
+                      <strong>{filteredTheaters.length}</strong> theatres
+                    </span>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={theaterPage <= 1}
+                        onClick={() => setTheaterPage((p) => Math.max(1, p - 1))}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
                       >
-                        <button type="button" className="kebab-btn" aria-label="Actions">
-                          <MoreVertical size={18} />
-                        </button>
+                        <ChevronLeft size={14} /> Prev
+                      </button>
 
-                        {openMenuId === `t-${t.id}` && (
-                          <div className="admin-popover-menu">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                openManageScreens(t);
-                              }}
-                            >
-                              <Monitor size={14} /> Screens & Seats
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                openEditTheaterForm(t);
-                              }}
-                            >
-                              <Pencil size={14} /> Edit
-                            </button>
-                            <button
-                              type="button"
-                              className="danger"
-                              onClick={() => {
-                                setOpenMenuId(null);
-                                setConfirmModal({ mode: 'delete', entity: 'theater', item: t });
-                              }}
-                            >
-                              <Trash2 size={14} /> Delete
-                            </button>
-                          </div>
-                        )}
-                      </div>
+                      {Array.from({ length: totalTheaterPages }, (_, i) => i + 1).map((pageNum) => {
+                        const isActivePage = pageNum === theaterPage;
+                        return (
+                          <button
+                            key={pageNum}
+                            type="button"
+                            onClick={() => setTheaterPage(pageNum)}
+                            style={{
+                              minWidth: '32px',
+                              height: '32px',
+                              padding: '0 0.5rem',
+                              borderRadius: '8px',
+                              border: `1px solid ${isActivePage ? '#e93578' : '#e5e7eb'}`,
+                              backgroundColor: isActivePage ? '#e93578' : '#fff',
+                              color: isActivePage ? '#fff' : '#111827',
+                              fontWeight: isActivePage ? 700 : 500,
+                              fontSize: '0.82rem',
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {pageNum}
+                          </button>
+                        );
+                      })}
+
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        disabled={theaterPage >= totalTheaterPages}
+                        onClick={() => setTheaterPage((p) => Math.min(totalTheaterPages, p + 1))}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '0.2rem' }}
+                      >
+                        Next <ChevronRight size={14} />
+                      </button>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                )}
+              </>
             )}
           </>
         )}
@@ -2677,7 +3108,212 @@ export default function AdminDashboard() {
               </button>
             </div>
 
-            {groupedShowtimeCards.length === 0 ? (
+            {/* Search Inputs (Movie, Theatre, City) + City Dropdown Filter */}
+            {allShowtimes.length > 0 && (
+              <div
+                className="cities-strip-bar"
+                style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.75rem' }}
+              >
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                    gap: '0.65rem',
+                    width: '100%',
+                  }}
+                >
+                  {/* Search Movie */}
+                  <div style={{ position: 'relative' }}>
+                    <Search
+                      size={15}
+                      color="#9ca3af"
+                      style={{
+                        position: 'absolute',
+                        left: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="Search movie..."
+                      value={showtimeMovieSearch}
+                      onChange={(e) => setShowtimeMovieSearch(e.target.value)}
+                      style={{
+                        paddingLeft: '2.1rem',
+                        paddingRight: showtimeMovieSearch ? '2rem' : '0.75rem',
+                        fontSize: '0.84rem',
+                      }}
+                    />
+                    {showtimeMovieSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setShowtimeMovieSearch('')}
+                        aria-label="Clear movie search"
+                        style={{
+                          position: 'absolute',
+                          right: '0.65rem',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          background: 'none',
+                          border: 'none',
+                          color: '#6b7280',
+                          cursor: 'pointer',
+                          fontSize: '1rem',
+                          lineHeight: 1,
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Search Theatre */}
+                  <div style={{ position: 'relative' }}>
+                    <Search
+                      size={15}
+                      color="#9ca3af"
+                      style={{
+                        position: 'absolute',
+                        left: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="Search theatre..."
+                      value={showtimeTheaterSearch}
+                      onChange={(e) => setShowtimeTheaterSearch(e.target.value)}
+                      style={{
+                        paddingLeft: '2.1rem',
+                        paddingRight: showtimeTheaterSearch ? '2rem' : '0.75rem',
+                        fontSize: '0.84rem',
+                      }}
+                    />
+                    {showtimeTheaterSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setShowtimeTheaterSearch('')}
+                        aria-label="Clear theatre search"
+                        style={{
+                          position: 'absolute',
+                          right: '0.65rem',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          background: 'none',
+                          border: 'none',
+                          color: '#6b7280',
+                          cursor: 'pointer',
+                          fontSize: '1rem',
+                          lineHeight: 1,
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Search City */}
+                  <div style={{ position: 'relative' }}>
+                    <Search
+                      size={15}
+                      color="#9ca3af"
+                      style={{
+                        position: 'absolute',
+                        left: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                    <input
+                      type="text"
+                      className="input"
+                      placeholder="Search city..."
+                      value={showtimeCitySearch}
+                      onChange={(e) => {
+                        setShowtimeCitySearch(e.target.value);
+                        if (showtimeCityFilter !== 'ALL') {
+                          setShowtimeCityFilter('ALL');
+                        }
+                      }}
+                      style={{
+                        paddingLeft: '2.1rem',
+                        paddingRight: showtimeCitySearch ? '2rem' : '0.75rem',
+                        fontSize: '0.84rem',
+                      }}
+                    />
+                    {showtimeCitySearch && (
+                      <button
+                        type="button"
+                        onClick={() => setShowtimeCitySearch('')}
+                        aria-label="Clear city search"
+                        style={{
+                          position: 'absolute',
+                          right: '0.65rem',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          background: 'none',
+                          border: 'none',
+                          color: '#6b7280',
+                          cursor: 'pointer',
+                          fontSize: '1rem',
+                          lineHeight: 1,
+                        }}
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Particular City Filter Dropdown */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <select
+                      aria-label="Filter showtimes by city"
+                      className="input"
+                      value={showtimeCityFilter}
+                      onChange={(e) => setShowtimeCityFilter(e.target.value)}
+                      style={{ fontSize: '0.84rem' }}
+                    >
+                      <option value="ALL">All Cities</option>
+                      {cities.map((c) => (
+                        <option key={c.id} value={String(c.id)}>
+                          {c.name}
+                          {c.state ? `, ${c.state}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {hasActiveShowtimeFilter && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', width: '100%' }}>
+                    <button
+                      type="button"
+                      onClick={resetAllShowtimeFilters}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: '#e93578',
+                        fontSize: '0.78rem',
+                        fontWeight: 700,
+                        textDecoration: 'underline',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Clear Showtime Filters
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {allShowtimes.length === 0 ? (
               <div className="admin-empty-box">
                 <CalendarClock size={34} color="#e93578" style={{ marginBottom: '0.5rem' }} />
                 <h3>No showtimes scheduled yet</h3>
@@ -2690,6 +3326,21 @@ export default function AdminDashboard() {
                   onClick={() => openAddShowtimeForm()}
                 >
                   + Add New Showtime
+                </button>
+              </div>
+            ) : groupedShowtimeCards.length === 0 ? (
+              <div className="admin-empty-box">
+                <CalendarClock size={34} color="#e93578" style={{ marginBottom: '0.5rem' }} />
+                <h3>No matching showtimes found</h3>
+                <p style={{ color: '#6b7280', fontSize: '0.86rem', margin: '0.3rem 0 1rem' }}>
+                  Try adjusting your movie, theatre, or city filters.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  onClick={resetAllShowtimeFilters}
+                >
+                  Show All Showtimes
                 </button>
               </div>
             ) : (
@@ -2720,10 +3371,19 @@ export default function AdminDashboard() {
 
                         <div className="admin-chip-row" style={{ marginBottom: '0.35rem' }}>
                           {card.slots.map((sl) => {
-                            const timeLabel = new Date(sl.start_time).toLocaleTimeString([], {
+                            const startLabel = new Date(sl.start_time).toLocaleTimeString([], {
                               hour: '2-digit',
                               minute: '2-digit',
                             });
+                            const endLabel = sl.end_time
+                              ? new Date(sl.end_time).toLocaleTimeString([], {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })
+                              : '';
+                            const timeWindowLabel = endLabel
+                              ? `${startLabel} – ${endLabel}`
+                              : startLabel;
                             const tierEntries = Object.entries(sl.tier_prices || {});
                             const priceSummary =
                               tierEntries.length > 0
@@ -2733,7 +3393,7 @@ export default function AdminDashboard() {
                                 : `₹${Number(sl.price).toFixed(0)}`;
                             return (
                               <span key={sl.id} className="tiny-tag-chip">
-                                {timeLabel} ({sl.screen_name || sl.format}) • {priceSummary}
+                                {timeWindowLabel} ({sl.screen_name || sl.format}) • {priceSummary}
                               </span>
                             );
                           })}
@@ -2786,7 +3446,7 @@ export default function AdminDashboard() {
           </>
         )}
 
-        {/* ADD NEW SHOWTIME FORM (With Searchable City & Theatre Comboboxes) */}
+        {/* ADD NEW SHOWTIME FORM */}
         {activeTab === 'showtimes' && subView === 'form' && (
           <>
             <div className="breadcrumb">
@@ -2961,15 +3621,32 @@ export default function AdminDashboard() {
                         setStTheaterDropdownOpen(true);
 
                         const exactTheater = filteredShowtimeTheaters.find(
-                          (t) => String(t.name || '').trim().toLowerCase() === val.trim().toLowerCase()
+                          (t) =>
+                            String(t.name || '').trim().toLowerCase() ===
+                            val.trim().toLowerCase()
                         );
-                        setShowtimeForm((prev) => ({
-                          ...prev,
-                          theater_id: exactTheater ? String(exactTheater.id) : '',
-                          screen_id: '',
-                          tierPrices: {},
-                        }));
-                        if (!exactTheater) {
+
+                        if (exactTheater) {
+                          const matchedCity = cityMap[String(exactTheater.city_id)];
+                          setShowtimeForm((prev) => ({
+                            ...prev,
+                            city_id: exactTheater.city_id
+                              ? String(exactTheater.city_id)
+                              : prev.city_id,
+                            theater_id: String(exactTheater.id),
+                            screen_id: '',
+                            tierPrices: {},
+                          }));
+                          if (matchedCity?.name || exactTheater.city_name) {
+                            setStCitySearchQuery(matchedCity?.name || exactTheater.city_name);
+                          }
+                        } else {
+                          setShowtimeForm((prev) => ({
+                            ...prev,
+                            theater_id: '',
+                            screen_id: '',
+                            tierPrices: {},
+                          }));
                           setScreens([]);
                         }
                       }}
@@ -3026,10 +3703,14 @@ export default function AdminDashboard() {
                               onMouseDown={() => {
                                 setShowtimeForm((prev) => ({
                                   ...prev,
+                                  city_id: t.city_id ? String(t.city_id) : prev.city_id,
                                   theater_id: String(t.id),
                                   screen_id: '',
                                   tierPrices: {},
                                 }));
+                                if (tCity?.name || t.city_name) {
+                                  setStCitySearchQuery(tCity?.name || t.city_name);
+                                }
                                 setStTheaterSearchQuery(t.name);
                                 setStTheaterDropdownOpen(false);
                               }}
@@ -3049,9 +3730,9 @@ export default function AdminDashboard() {
                               }}
                             >
                               <span>{t.name}</span>
-                              {tCity?.name && (
+                              {(tCity?.name || t.city_name) && (
                                 <span style={{ fontSize: '0.75rem', color: '#6b7280' }}>
-                                  {tCity.name}
+                                  {tCity?.name || t.city_name}
                                 </span>
                               )}
                             </button>
@@ -3292,7 +3973,6 @@ export default function AdminDashboard() {
             </h3>
 
             <form onSubmit={handleCreateCity}>
-              {/* Searchable State / UT Combobox */}
               <div className="floating-field" style={{ position: 'relative' }}>
                 <label>State / Union Territory</label>
                 <div style={{ position: 'relative' }}>

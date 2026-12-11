@@ -1,13 +1,3 @@
-// SeatSelection.jsx is the interactive theater map that connects directly 
-// to your Redis concurrency engine—it renders real-time seat availability, 
-// polls for live lock updates every 5 seconds, enforces an auth gate,
-//  and locks seats before handing the user off to checkout
-//SeatSelection.jsx displays the theater layout from GET /showtimes/:id/seats 
-// and quietly refreshes it every 5 seconds so Redis lock changes show up live.
-//  When the user clicks Grab Seats, it ensures they're logged in,
-//  calls POST /bookings/lock to reserve the seats in Redis,
-//  handles 409 conflicts if someone else grabbed a seat first,
-//  and passes the booking details over to the checkout page.
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { ArrowLeft, Armchair } from 'lucide-react';
@@ -16,9 +6,8 @@ import { useAuth } from '../context/AuthContext';
 import { useCity } from '../context/CityContext';
 import AuthModal from '../components/AuthModal';
 
-// our app has three kind of seats namely RECLINER, PREMIUM, and REGULAR.
 const TIER_ORDER = ['RECLINER', 'PRIME', 'PREMIUM', 'REGULAR'];
-// normalizeSeats takes the raw API response and returns a consistent array of seat objects
+
 const normalizeSeats = (payload) => {
   const rawList = Array.isArray(payload)
     ? payload
@@ -46,7 +35,7 @@ const normalizeSeats = (payload) => {
     };
   });
 };
-//seatselection is the main component that renders the seat map and handles user interactions
+
 export default function SeatSelection() {
   const { id } = useParams(); // showtime_id
   const navigate = useNavigate();
@@ -61,8 +50,9 @@ export default function SeatSelection() {
   const [locking, setLocking] = useState(false);
   const [error, setError] = useState('');
   const [authOpen, setAuthOpen] = useState(false);
+  const [pendingProceed, setPendingProceed] = useState(false);
   const initialCityIdRef = useRef(selectedCity?.id ?? null);
-  //fetchseats loads the showtime details and normalizes the seat list
+
   const fetchSeats = useCallback(
     (silent = false) => {
       if (!silent) {
@@ -122,12 +112,10 @@ export default function SeatSelection() {
     }
   }, [selectedCity?.id, navigate]);
 
-  // Poll seat map every 5 seconds so expired Redis locks turn green automatically
+  // Listen to SSE seat updates and refresh on tab visibility
   useEffect(() => {
     if (!id) return;
-    //Behind the scenes, a timer quietly calls GET /showtimes/:id/seats 
-    // every 5 seconds without showing a loading spinner.
-    //so that the user sees real-time seat availability without having to refresh the page.
+
     const baseUrl = (api.defaults.baseURL || '').replace(/\/$/, '');
     const eventSource = new EventSource(`${baseUrl}/showtimes/${id}/stream`);
 
@@ -273,10 +261,11 @@ export default function SeatSelection() {
     [selectedSeats]
   );
 
-  const handleProceed = async () => {
+  const handleProceed = useCallback(async () => {
     if (isShowtimePassed || selectedIds.length === 0) return;
 
     if (!user) {
+      setPendingProceed(true);
       setAuthOpen(true);
       return;
     }
@@ -318,7 +307,28 @@ export default function SeatSelection() {
     } finally {
       setLocking(false);
     }
-  };
+  }, [
+    isShowtimePassed,
+    selectedIds,
+    user,
+    id,
+    navigate,
+    showtime,
+    selectedSeats,
+    totalAmount,
+    fetchSeats,
+  ]);
+
+  // Automatically close AuthModal and lock the selected seats once the user signs in
+  useEffect(() => {
+    if (user && authOpen) {
+      setAuthOpen(false);
+      if (pendingProceed && selectedIds.length > 0) {
+        setPendingProceed(false);
+        handleProceed();
+      }
+    }
+  }, [user, authOpen, pendingProceed, selectedIds.length, handleProceed]);
 
   const showDateTime = showtime?.start_time
     ? new Date(showtime.start_time).toLocaleString([], {
@@ -498,7 +508,35 @@ export default function SeatSelection() {
         </div>
       )}
 
-      <AuthModal isOpen={authOpen} onClose={() => setAuthOpen(false)} />
+      {/* Please Sign In Prompt Banner over Seat Map */}
+      {authOpen && !user && (
+        <div
+          style={{
+            position: 'fixed',
+            top: '1.1rem',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1100,
+            backgroundColor: '#111827',
+            color: '#fff',
+            padding: '0.6rem 1.15rem',
+            borderRadius: '999px',
+            fontSize: '0.84rem',
+            fontWeight: 600,
+            boxShadow: '0 10px 25px rgba(0, 0, 0, 0.25)',
+          }}
+        >
+          Please sign in to lock your selected seats and continue to checkout.
+        </div>
+      )}
+
+      <AuthModal
+        isOpen={authOpen}
+        onClose={() => {
+          setAuthOpen(false);
+          setPendingProceed(false);
+        }}
+      />
     </div>
   );
 }

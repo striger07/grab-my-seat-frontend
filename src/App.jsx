@@ -57,14 +57,7 @@ export default function App() {
           <Route path="/movies" element={<MoviesList />} />
           <Route path="/movies/:id" element={<MovieDetails />} />
           <Route path="/movies/:id/showtimes" element={<TheatreSelection />} />
-          <Route
-            path="/showtimes/:id/seats"
-            element={
-              <ProtectedRoute>
-                <SeatSelection />
-              </ProtectedRoute>
-            }
-          />
+          <Route path="/showtimes/:id/seats" element={<SeatSelection />} />
           <Route
             path="/checkout/:bookingId"
             element={
