@@ -77,6 +77,23 @@ export default function AuthModal({ isOpen, onClose }) {
           <X size={20} />
         </button>
 
+        <div
+          style={{
+            backgroundColor: '#fef3c7',
+            border: '1px solid #f59e0b',
+            color: '#92400e',
+            borderRadius: '8px',
+            padding: '0.55rem 0.75rem',
+            fontSize: '0.78rem',
+            fontWeight: 600,
+            marginBottom: '1rem',
+            marginTop: '0.5rem',
+            textAlign: 'center',
+          }}
+        >
+          Portfolio / Student Demo Project — Do not enter real passwords or payment details.
+        </div>
+
         <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
           <h2 style={{ fontSize: '1.35rem', fontWeight: 700 }}>Welcome 👋</h2>
           <p style={{ color: '#6b7280', fontSize: '0.85rem', marginTop: '0.25rem' }}>
