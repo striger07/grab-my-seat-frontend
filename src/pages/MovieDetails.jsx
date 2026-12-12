@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Star, Film } from 'lucide-react';
 import api from '../api/axios';
@@ -17,9 +17,11 @@ export default function MovieDetails() {
   const [rateOpen, setRateOpen] = useState(false);
   const [userRating, setUserRating] = useState(5);
   const [hoverRating, setHoverRating] = useState(0);
+  const [summaryHoverRating, setSummaryHoverRating] = useState(0);
   const [reviewText, setReviewText] = useState('');
   const [reviews, setReviews] = useState([]);
   const [submitting, setSubmitting] = useState(false);
+  const reviewBoxRef = useRef(null);
 
   const loadReviews = () =>
     api
@@ -50,23 +52,70 @@ export default function MovieDetails() {
       .finally(() => setLoading(false));
   }, [id]);
 
+  // Close the Ratings and Review popover when clicking/tapping anywhere outside it
+  useEffect(() => {
+    if (!rateOpen) return;
+    const handleOutsideClick = (e) => {
+      if (reviewBoxRef.current && !reviewBoxRef.current.contains(e.target)) {
+        setRateOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutsideClick);
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsideClick);
+      document.removeEventListener('mousedown', handleOutsideClick);
+    };
+  }, [rateOpen]);
+
+  const existingUserReview = useMemo(() => {
+    if (!user) return null;
+    const currentUserId = user.id ?? user.user_id ?? user._id;
+    const currentUserName = String(user.full_name || user.name || '').trim().toLowerCase();
+    const currentUserEmail = String(user.email || '').trim().toLowerCase();
+
+    return (
+      reviews.find((r) => {
+        if (currentUserId && r.user_id && String(r.user_id) === String(currentUserId)) {
+          return true;
+        }
+        if (currentUserEmail && r.user_email && String(r.user_email).trim().toLowerCase() === currentUserEmail) {
+          return true;
+        }
+        const revName = String(r.user_name || r.author || '').trim().toLowerCase();
+        return Boolean(currentUserName && revName && revName === currentUserName);
+      }) || null
+    );
+  }, [reviews, user]);
+
+  const openRatingPopoverWithScore = (chosenScore = null) => {
+    if (!user) {
+      alert('Please sign in to rate and review this movie.');
+      return;
+    }
+
+    if (existingUserReview) {
+      setUserRating(chosenScore ?? (existingUserReview.rating || 5));
+      setReviewText(existingUserReview.review_text || existingUserReview.text || '');
+    } else {
+      setUserRating(chosenScore ?? 5);
+      setReviewText('');
+    }
+    setRateOpen(true);
+  };
+
   const handleToggleRate = () => {
     if (!user) {
       alert('Please sign in to rate and review this movie.');
       return;
     }
 
-    if (!rateOpen) {
-      const existing = reviews.find((r) => String(r.user_id) === String(user.id));
-      if (existing) {
-        setUserRating(existing.rating || 5);
-        setReviewText(existing.review_text || '');
-      } else {
-        setUserRating(5);
-        setReviewText('');
-      }
+    if (rateOpen) {
+      setRateOpen(false);
+      return;
     }
-    setRateOpen((prev) => !prev);
+
+    openRatingPopoverWithScore(null);
   };
 
   const handleAddReview = async (e) => {
@@ -177,7 +226,7 @@ export default function MovieDetails() {
 
       {/* Ratings and Review */}
       <h2 className="section-title" style={{ marginBottom: '0.85rem' }}>Ratings and Review</h2>
-      <div className="review-summary-bar">
+      <div className="review-summary-bar" ref={reviewBoxRef} style={{ position: 'relative' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <span
             style={{
@@ -188,14 +237,45 @@ export default function MovieDetails() {
           >
             {hasRating ? rawScore.toFixed(1) : 'No ratings yet'}
           </span>
-          {[...Array(5)].map((_, i) => (
-            <Star
-              key={i}
-              size={16}
-              fill={hasRating && i < Math.round(rawScore) ? '#f59e0b' : 'none'}
-              color="#f59e0b"
-            />
-          ))}
+          <div
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', position: 'relative', zIndex: 5 }}
+            onMouseLeave={() => setSummaryHoverRating(0)}
+          >
+            {[1, 2, 3, 4, 5].map((starNum) => {
+              const isHoveringSummary = summaryHoverRating > 0;
+              const isHighlighted = isHoveringSummary
+                ? starNum <= summaryHoverRating
+                : hasRating && starNum <= Math.round(rawScore);
+              const starColor = isHoveringSummary && isHighlighted ? '#b45309' : '#f59e0b';
+
+              return (
+                <button
+                  key={starNum}
+                  type="button"
+                  aria-label={`Rate ${starNum} star${starNum > 1 ? 's' : ''}`}
+                  onMouseEnter={() => setSummaryHoverRating(starNum)}
+                  onClick={() => openRatingPopoverWithScore(starNum)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    cursor: 'pointer',
+                    padding: '2px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    transform: isHoveringSummary && starNum <= summaryHoverRating ? 'scale(1.18)' : 'scale(1)',
+                    transition: 'transform 0.12s ease',
+                  }}
+                >
+                  <Star
+                    size={18}
+                    fill={isHighlighted ? starColor : 'none'}
+                    color={starColor}
+                    style={{ pointerEvents: 'none' }}
+                  />
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <button
@@ -203,7 +283,7 @@ export default function MovieDetails() {
           className="btn btn-pink btn-sm"
           onClick={handleToggleRate}
         >
-          Rate Now
+          {existingUserReview ? 'Edit Review' : 'Rate Now'}
         </button>
 
         {rateOpen && (
@@ -241,6 +321,7 @@ export default function MovieDetails() {
                       size={20}
                       fill={active ? '#f59e0b' : 'none'}
                       color={active ? '#f59e0b' : '#d1d5db'}
+                      style={{ pointerEvents: 'none' }}
                     />
                   </button>
                 );
@@ -261,7 +342,7 @@ export default function MovieDetails() {
               style={{ width: '100%' }}
               disabled={submitting}
             >
-              {submitting ? 'Submitting...' : 'Submit'}
+              {submitting ? 'Submitting...' : existingUserReview ? 'Update Review' : 'Submit'}
             </button>
           </form>
         )}

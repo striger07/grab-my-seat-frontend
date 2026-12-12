@@ -1,5 +1,4 @@
-//Navbar.jsx is where your global contexts (AuthContext and CityContext) actually show up on screen for the first time
-import { useState } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Armchair, ChevronDown, User, Building2, X, Ticket, ShieldCheck, LogOut } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -14,8 +13,24 @@ export default function Navbar() {
   const [locationOpen, setLocationOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const userMenuRef = useRef(null);
 
   const isAdmin = String(user?.role || '').toLowerCase() === 'admin';
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleOutsideClick = (e) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutsideClick);
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsideClick);
+      document.removeEventListener('mousedown', handleOutsideClick);
+    };
+  }, [menuOpen]);
 
   const handleLogout = () => {
     logout();
@@ -51,7 +66,7 @@ export default function Navbar() {
             )}
 
             {user ? (
-              <div style={{ position: 'relative' }}>
+              <div ref={userMenuRef} style={{ position: 'relative' }}>
                 <button
                   type="button"
                   className="user-trigger"
