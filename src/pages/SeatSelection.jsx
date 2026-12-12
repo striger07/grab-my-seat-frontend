@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
-import { ArrowLeft, Armchair } from 'lucide-react';
+import { ArrowLeft, Armchair, AlertCircle } from 'lucide-react';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import { useCity } from '../context/CityContext';
@@ -49,6 +49,7 @@ export default function SeatSelection() {
   const [loading, setLoading] = useState(true);
   const [locking, setLocking] = useState(false);
   const [error, setError] = useState('');
+  const [seatConflictModal, setSeatConflictModal] = useState('');
   const [authOpen, setAuthOpen] = useState(false);
   const [pendingProceed, setPendingProceed] = useState(false);
   const initialCityIdRef = useRef(selectedCity?.id ?? null);
@@ -294,11 +295,15 @@ export default function SeatSelection() {
         },
       });
     } catch (err) {
-      if (err.response?.status === 409) {
-        setError(
-          err.response?.data?.error ||
-            'One or more selected seats were just locked by another user. Refreshing availability...'
-        );
+      const status = err.response?.status;
+      const backendMsg = String(err.response?.data?.error || '').toLowerCase();
+      if (
+        status === 409 ||
+        backendMsg.includes('unavailable') ||
+        backendMsg.includes('booked') ||
+        backendMsg.includes('lock')
+      ) {
+        setSeatConflictModal('These seats are booked please select another one');
         setSelectedIds([]);
         fetchSeats(false);
       } else {
@@ -504,6 +509,36 @@ export default function SeatSelection() {
                 ? `Grab ${selectedSeats.length} Seat${selectedSeats.length > 1 ? 's' : ''}`
                 : 'Sign In to Grab Seats'}
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Seats Already Booked / Locked Popup Modal */}
+      {seatConflictModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setSeatConflictModal('')}
+        >
+          <div
+            className="modal-card figma-confirm-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <AlertCircle size={38} color="#e93578" style={{ margin: '0 auto 0.6rem' }} />
+            <h3 className="figma-confirm-title">Seats Unavailable</h3>
+            <p className="figma-confirm-body">{seatConflictModal}</p>
+            <div
+              className="figma-confirm-actions"
+              style={{ display: 'flex', justifyContent: 'center' }}
+            >
+              <button
+                type="button"
+                className="btn btn-pink"
+                style={{ minWidth: '150px' }}
+                onClick={() => setSeatConflictModal('')}
+              >
+                OK
+              </button>
+            </div>
           </div>
         </div>
       )}
