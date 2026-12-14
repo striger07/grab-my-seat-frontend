@@ -109,9 +109,11 @@ export default function SeatSelection() {
       currentCityId !== null &&
       String(initialCityIdRef.current) !== String(currentCityId)
     ) {
-      navigate('/', { replace: true });
+      navigate(showtime?.movie_id ? `/movies/${showtime.movie_id}` : '/', {
+        replace: true,
+      });
     }
-  }, [selectedCity?.id, navigate]);
+  }, [selectedCity?.id, showtime?.movie_id, navigate]);
 
   // Listen to SSE seat updates and refresh on tab visibility
   useEffect(() => {
