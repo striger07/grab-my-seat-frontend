@@ -223,6 +223,17 @@ export default function MyBookings({ defaultTab = 'history' }) {
     return 'Reserved';
   };
 
+  const getTicketCount = (b) => {
+    if (Array.isArray(b.seats) && b.seats.length > 0) {
+      return b.seats.length;
+    }
+    const formatted = formatSeats(b);
+    if (formatted && formatted !== 'Reserved') {
+      return formatted.split(',').filter((s) => s.trim()).length || 1;
+    }
+    return 1;
+  };
+
   const getReminderLabel = (startTime) => {
     if (!startTime) return null;
     const diffMs = new Date(startTime).getTime() - Date.now();
@@ -372,6 +383,44 @@ export default function MyBookings({ defaultTab = 'history' }) {
       selectedTicket.movie?.title ||
       'Movie'
     : 'Movie';
+  const selectedTicketCertificate = selectedTicket
+    ? selectedTicket.certificate ||
+      selectedTicket.showtime?.certificate ||
+      selectedTicket.movie?.certificate ||
+      ''
+    : '';
+  const selectedTicketTheater = selectedTicket
+    ? selectedTicket.theater_name ||
+      selectedTicket.showtime?.theater_name ||
+      'Cinema Hall'
+    : 'Cinema Hall';
+  const selectedTicketCity = selectedTicket
+    ? selectedTicket.city_name ||
+      selectedTicket.city ||
+      selectedTicket.showtime?.city_name ||
+      ''
+    : '';
+  const selectedTicketScreen = selectedTicket
+    ? selectedTicket.screen_name ||
+      selectedTicket.showtime?.screen_name ||
+      'Screen 1'
+    : 'Screen 1';
+  const selectedTicketStartTime = selectedTicket
+    ? selectedTicket.start_time || selectedTicket.showtime?.start_time
+    : null;
+  const selectedTicketDateTime = selectedTicketStartTime
+    ? `${new Date(selectedTicketStartTime).toLocaleDateString('en-GB', {
+        weekday: 'short',
+        day: '2-digit',
+        month: 'short',
+      })} | ${new Date(selectedTicketStartTime).toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      })}`
+    : '-';
+  const selectedTicketStatus = selectedTicket
+    ? String(selectedTicket.status || 'CONFIRMED').toUpperCase()
+    : 'CONFIRMED';
 
   return (
     <div className="container" style={{ paddingTop: '1.5rem' }}>
@@ -668,116 +717,50 @@ export default function MyBookings({ defaultTab = 'history' }) {
         </div>
       )}
 
-      {/* Perforated Cinema Ticket Modal: Details + Time on Left, Whole Movie Poster on Right */}
+      {/* Vertical M-Ticket Modal */}
       {selectedTicket && (
         <div className="modal-backdrop" onClick={() => setSelectedTicket(null)}>
-          <div className="cinema-ticket-modal" onClick={(e) => e.stopPropagation()}>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: '100%',
+              maxWidth: '370px',
+              margin: '0 auto',
+              backgroundColor: '#ffffff',
+              borderRadius: '18px',
+              border: '1px solid #e5e7eb',
+              boxShadow: '0 16px 38px rgba(17, 24, 39, 0.18)',
+              overflow: 'hidden',
+              position: 'relative',
+            }}
+          >
             <button
               type="button"
               className="modal-close"
               onClick={() => setSelectedTicket(null)}
+              style={{ top: '0.65rem', right: '0.65rem', zIndex: 2 }}
             >
               <X size={18} />
             </button>
 
-            <div className="ticket-barcode-left">
-              <div className="barcode-lines-vertical" />
-            </div>
-
-            <div className="ticket-main-col">
-              <div
-                style={{
-                  display: 'inline-block',
-                  backgroundColor: '#e93578',
-                  color: '#ffffff',
-                  fontWeight: 800,
-                  fontSize: '0.9rem',
-                  letterSpacing: '1px',
-                  padding: '0.35rem 1rem',
-                  borderRadius: '4px',
-                  marginBottom: '0.9rem',
-                }}
-              >
-                CINEMA TICKET
-              </div>
-
-              <div className="summary-row" style={{ fontSize: '0.78rem' }}>
-                <span>THEATRE / SCREEN:</span>
-                <strong style={{ color: '#111827', textAlign: 'right' }}>
-                  {[
-                    selectedTicket.theater_name,
-                    selectedTicket.city_name || selectedTicket.city,
-                    selectedTicket.screen_name || 'Screen 1',
-                  ]
-                    .filter(Boolean)
-                    .join(', ')}{' '}
-                  - SEAT: {formatSeats(selectedTicket)}
-                </strong>
-              </div>
-
-              <div className="summary-row" style={{ fontSize: '0.78rem' }}>
-                <span>DATE:</span>
-                <strong style={{ color: '#111827' }}>
-                  {selectedTicket.start_time
-                    ? new Date(selectedTicket.start_time).toLocaleDateString('en-GB')
-                    : '-'}
-                </strong>
-              </div>
-
-              <div className="summary-row" style={{ fontSize: '0.78rem' }}>
-                <span>TIME:</span>
-                <strong style={{ color: '#111827' }}>
-                  {selectedTicket.start_time
-                    ? new Date(selectedTicket.start_time).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })
-                    : '-'}
-                </strong>
-              </div>
-
-              <div className="summary-row" style={{ fontSize: '0.78rem', marginBottom: '0.8rem' }}>
-                <span>PRICE:</span>
-                <strong style={{ color: '#111827' }}>
-                  Rs.{Number(selectedTicket.total_amount || 0).toFixed(2)}
-                </strong>
-              </div>
-
-              <div
-                style={{
-                  fontSize: '1.25rem',
-                  fontWeight: 800,
-                  color: '#e93578',
-                  marginBottom: '0.2rem',
-                }}
-              >
-                {selectedTicketMovieTitle}
-              </div>
-              <div style={{ fontSize: '0.72rem', color: '#9ca3af' }}>
-                NO.: {selectedTicket.payment_ref || selectedTicket.booking_id || selectedTicket.id}
-              </div>
-            </div>
-
-            {/* Right Stub: Whole Movie Poster */}
             <div
-              className="ticket-stub-col"
               style={{
                 display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: '0.85rem',
+                alignItems: 'flex-start',
+                gap: '0.85rem',
+                padding: '1.25rem 2.1rem 1.15rem 1.15rem',
+                position: 'relative',
               }}
             >
               <div
                 style={{
-                  width: '126px',
-                  height: '182px',
+                  width: '72px',
+                  height: '104px',
                   borderRadius: '10px',
                   overflow: 'hidden',
-                  border: '1px solid #e5e7eb',
                   backgroundColor: '#111827',
-                  boxShadow: '0 6px 16px rgba(17, 24, 39, 0.14)',
+                  border: '1px solid #e5e7eb',
+                  flexShrink: 0,
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
@@ -796,37 +779,179 @@ export default function MyBookings({ defaultTab = 'history' }) {
                     style={{
                       width: '100%',
                       height: '100%',
-                      objectFit: 'contain',
-                      backgroundColor: '#111827',
+                      objectFit: 'cover',
                       display: 'block',
                     }}
                   />
                 ) : (
-                  <div
-                    style={{
-                      padding: '0.6rem',
-                      textAlign: 'center',
-                      color: '#fff',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      alignItems: 'center',
-                      gap: '0.35rem',
-                    }}
-                  >
-                    <Film size={26} color="#e93578" />
-                    <span style={{ fontSize: '0.7rem', fontWeight: 700, lineHeight: 1.25 }}>
-                      {selectedTicketMovieTitle}
-                    </span>
-                  </div>
+                  <Film size={24} color="#e93578" />
                 )}
               </div>
 
-              <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#374151', marginTop: '0.55rem' }}>
-                {selectedTicket.format || '2D'} • {selectedTicket.language || 'Hindi'}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div
+                  style={{
+                    fontSize: '1.08rem',
+                    fontWeight: 800,
+                    color: '#111827',
+                    lineHeight: 1.25,
+                  }}
+                >
+                  {selectedTicketMovieTitle}
+                  {selectedTicketCertificate ? ` (${selectedTicketCertificate})` : ''}
+                </div>
+                <div style={{ fontSize: '0.78rem', color: '#6b7280', marginTop: '0.25rem' }}>
+                  {[selectedTicket.language || 'Hindi', selectedTicket.format || '2D']
+                    .filter(Boolean)
+                    .join(', ')}
+                </div>
+                <div
+                  style={{
+                    fontSize: '0.78rem',
+                    color: '#4b5563',
+                    marginTop: '0.3rem',
+                    fontWeight: 500,
+                  }}
+                >
+                  {selectedTicketDateTime}
+                </div>
+                <div
+                  style={{
+                    fontSize: '0.94rem',
+                    fontWeight: 800,
+                    color: '#111827',
+                    marginTop: '0.35rem',
+                    lineHeight: 1.25,
+                  }}
+                >
+                  {[selectedTicketTheater, selectedTicketCity].filter(Boolean).join(', ')}
+                </div>
               </div>
-              <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#e93578', marginTop: '0.1rem' }}>
-                SEAT: {formatSeats(selectedTicket)}
+
+              <span
+                style={{
+                  position: 'absolute',
+                  right: '0.55rem',
+                  top: '55%',
+                  transform: 'translateY(-50%) rotate(-90deg)',
+                  fontSize: '0.68rem',
+                  fontWeight: 600,
+                  color: '#9ca3af',
+                  letterSpacing: '0.5px',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                M-Ticket
+              </span>
+            </div>
+
+            <div
+              style={{
+                position: 'relative',
+                height: '20px',
+                display: 'flex',
+                alignItems: 'center',
+              }}
+            >
+              <span
+                style={{
+                  width: '20px',
+                  height: '20px',
+                  borderRadius: '50%',
+                  backgroundColor: 'rgba(17, 24, 39, 0.55)',
+                  marginLeft: '-10px',
+                  flexShrink: 0,
+                }}
+              />
+              <div
+                style={{
+                  flex: 1,
+                  borderTop: '1.5px dashed #d1d5db',
+                }}
+              />
+              <span
+                style={{
+                  width: '20px',
+                  height: '20px',
+                  borderRadius: '50%',
+                  backgroundColor: 'rgba(17, 24, 39, 0.55)',
+                  marginRight: '-10px',
+                  flexShrink: 0,
+                }}
+              />
+            </div>
+
+            <div style={{ textAlign: 'center', padding: '1rem 1.25rem 1.25rem' }}>
+              <div style={{ fontSize: '0.82rem', color: '#6b7280', fontWeight: 500 }}>
+                {getTicketCount(selectedTicket)} Ticket(s)
               </div>
+              <div
+                style={{
+                  fontSize: '1.25rem',
+                  fontWeight: 800,
+                  color: '#111827',
+                  letterSpacing: '0.5px',
+                  marginTop: '0.2rem',
+                }}
+              >
+                {selectedTicketScreen.toUpperCase()}
+              </div>
+              <div
+                style={{
+                  fontSize: '0.85rem',
+                  fontWeight: 600,
+                  color: '#4b5563',
+                  marginTop: '0.25rem',
+                }}
+              >
+                {formatSeats(selectedTicket)}
+              </div>
+              <div
+                style={{
+                  fontSize: '0.82rem',
+                  fontWeight: 800,
+                  color: '#111827',
+                  letterSpacing: '0.4px',
+                  marginTop: '0.85rem',
+                }}
+              >
+                BOOKING ID:{' '}
+                {selectedTicket.payment_ref || selectedTicket.booking_id || selectedTicket.id}
+              </div>
+            </div>
+
+            <div
+              style={{
+                backgroundColor: '#f3f4f6',
+                padding: '0.55rem 1rem',
+                textAlign: 'center',
+                fontSize: '0.74rem',
+                color: selectedTicketStatus === 'CANCELLED' ? '#dc2626' : '#6b7280',
+                fontWeight: selectedTicketStatus === 'CANCELLED' ? 700 : 500,
+                borderTop: '1px solid #e5e7eb',
+                borderBottom: '1px solid #e5e7eb',
+              }}
+            >
+              {selectedTicketStatus === 'CANCELLED'
+                ? 'Booking Cancelled'
+                : selectedTicket.payment_method
+                ? `Paid via ${selectedTicket.payment_method}`
+                : `Status: ${selectedTicketStatus}`}
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                padding: '0.9rem 1.25rem',
+                fontSize: '0.86rem',
+              }}
+            >
+              <span style={{ color: '#4b5563', fontWeight: 500 }}>Total Amount</span>
+              <strong style={{ color: '#111827', fontSize: '0.98rem', fontWeight: 800 }}>
+                ₹{Number(selectedTicket.total_amount || 0).toFixed(2)}
+              </strong>
             </div>
           </div>
         </div>
