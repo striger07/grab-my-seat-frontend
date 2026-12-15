@@ -54,7 +54,6 @@ export default function SeatSelection() {
   const [showtime, setShowtime] = useState(location.state?.showtime || null);
   const [seatLimit, setSeatLimit] = useState(hasInitialLimit ? initialLimitFromNav : 2);
   const [seatCountModalOpen, setSeatCountModalOpen] = useState(!hasInitialLimit);
-  const [limitNotice, setLimitNotice] = useState('');
   const [remainingSeatsModal, setRemainingSeatsModal] = useState('');
 
   const [seats, setSeats] = useState([]);
@@ -255,37 +254,35 @@ export default function SeatSelection() {
     return new Date(showtime.start_time).getTime() <= Date.now();
   }, [showtime?.start_time]);
 
-  // Hard cap: allow unselecting anytime, block adding beyond seatLimit with inline notice
+  // FIFO Sliding-Window Queue:
+  // - Clicking an already-selected seat unselects it.
+  // - If queue is at seatLimit, drop the oldest selected seat (prev[0]) and append the newly clicked seat.
   const toggleSeat = (seat) => {
     if (isShowtimePassed || seat.status !== 'AVAILABLE') return;
     setError('');
 
-    const isAlreadySelected = selectedIds.includes(seat.showtimeSeatId);
-    if (isAlreadySelected) {
-      setLimitNotice('');
-      setSelectedIds((prev) => prev.filter((sid) => sid !== seat.showtimeSeatId));
-      return;
-    }
+    setSelectedIds((prev) => {
+      const isAlreadySelected = prev.includes(seat.showtimeSeatId);
+      if (isAlreadySelected) {
+        return prev.filter((sid) => sid !== seat.showtimeSeatId);
+      }
 
-    if (selectedIds.length >= seatLimit) {
-      setLimitNotice(
-        `You can select up to ${seatLimit} seat${seatLimit > 1 ? 's' : ''}. Unselect a seat or click "${seatLimit} Ticket${seatLimit > 1 ? 's' : ''}" at the top right to change count.`
-      );
-      return;
-    }
+      if (prev.length >= seatLimit) {
+        return [...prev.slice(prev.length - seatLimit + 1), seat.showtimeSeatId];
+      }
 
-    setLimitNotice('');
-    setSelectedIds((prev) => [...prev, seat.showtimeSeatId]);
+      return [...prev, seat.showtimeSeatId];
+    });
   };
 
   const handleUpdateSeatLimit = (newCount, updatedShowtime) => {
     const clamped = Math.min(MAX_ALLOWED_SEATS, Math.max(1, Number(newCount) || 1));
     setSeatLimit(clamped);
-    setLimitNotice('');
     if (updatedShowtime) {
       setShowtime((prev) => ({ ...(prev || {}), ...updatedShowtime }));
     }
-    setSelectedIds((prev) => prev.slice(0, clamped));
+    // Keep the most recently selected seats if the user lowers the seat count
+    setSelectedIds((prev) => (prev.length > clamped ? prev.slice(-clamped) : prev));
     setSeatCountModalOpen(false);
   };
 
@@ -302,7 +299,6 @@ export default function SeatSelection() {
   const handleProceed = useCallback(async () => {
     if (isShowtimePassed || selectedIds.length === 0) return;
 
-    // Require user to select all seats matching their chosen seatLimit
     if (selectedIds.length < seatLimit) {
       const remaining = seatLimit - selectedIds.length;
       setRemainingSeatsModal(
@@ -469,43 +465,6 @@ export default function SeatSelection() {
       )}
 
       {error && <div className="error-banner">{error}</div>}
-
-      {limitNotice && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '0.75rem',
-            padding: '0.6rem 0.95rem',
-            marginBottom: '0.9rem',
-            borderRadius: '8px',
-            backgroundColor: '#fdf2f8',
-            border: '1px solid #fbcfe8',
-            color: '#be185d',
-            fontSize: '0.82rem',
-            fontWeight: 600,
-          }}
-        >
-          <span>{limitNotice}</span>
-          <button
-            type="button"
-            onClick={() => setLimitNotice('')}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: '#be185d',
-              fontWeight: 700,
-              cursor: 'pointer',
-              fontSize: '1rem',
-              lineHeight: 1,
-            }}
-            aria-label="Dismiss notice"
-          >
-            ×
-          </button>
-        </div>
-      )}
 
       {/* Seat Legend */}
       <div className="seat-legend">
