@@ -3369,15 +3369,6 @@ export default function AdminDashboard() {
                     const city = cityMap[String(t.city_id)];
                     const statusLabel = formatTheaterStatusLabel(t.status);
                     const isTheaterActive = statusLabel === 'Active';
-                    const theaterShows = allShowtimes.filter(
-                      (s) =>
-                        String(s.theater_id) === String(t.id) ||
-                        String(s.theater_name || '').toLowerCase() ===
-                          String(t.name || '').toLowerCase()
-                    );
-                    const uniqueMovieTitles = [
-                      ...new Set(theaterShows.map((s) => s.movie_title).filter(Boolean)),
-                    ];
 
                     return (
                       <div key={t.id} className="admin-row-card">
@@ -3427,22 +3418,6 @@ export default function AdminDashboard() {
                                 {city ? `, ${city.name}` : ''}
                                 {city?.state ? ` (${city.state})` : ''}
                               </span>
-                            </div>
-
-                            <div className="admin-chip-row" style={{ marginTop: '0.4rem' }}>
-                              {uniqueMovieTitles.length > 0 ? (
-                                uniqueMovieTitles.map((title) => (
-                                  <span key={title} className="tiny-tag-chip">
-                                    {title}
-                                  </span>
-                                ))
-                              ) : (
-                                <span className="tiny-tag-chip">
-                                  {isTheaterActive
-                                    ? 'Ready for showtimes'
-                                    : 'Hidden from showtimes (Inactive)'}
-                                </span>
-                              )}
                             </div>
                           </div>
                         </div>
