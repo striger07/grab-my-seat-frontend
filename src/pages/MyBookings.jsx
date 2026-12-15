@@ -1,0 +1,836 @@
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useNavigate, useSearchParams, Link } from 'react-router-dom';
+import {
+  Film,
+  Ticket,
+  LogOut,
+  X,
+  Save,
+  Ban,
+  BellRing,
+  CheckCircle2,
+  AlertCircle,
+} from 'lucide-react';
+import api from '../api/axios';
+import { useAuth } from '../context/AuthContext';
+
+export default function MyBookings({ defaultTab = 'history' }) {
+  const auth = useAuth();
+  const { user, logout } = auth;
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+
+  const tabParam = searchParams.get('tab');
+  const activeTab = tabParam === 'profile' ? 'profile' : defaultTab;
+
+  const [bookings, setBookings] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [selectedTicket, setSelectedTicket] = useState(null);
+  const [brokenImages, setBrokenImages] = useState({});
+
+  // Editable Profile State
+  const [fullName, setFullName] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
+  const [avatarBroken, setAvatarBroken] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  // Cancel Booking Modal & Feedback Banner State
+  const [bookingToCancel, setBookingToCancel] = useState(null);
+  const [cancelError, setCancelError] = useState('');
+  const [cancelling, setCancelling] = useState(false);
+  const [banner, setBanner] = useState({ type: '', text: '' });
+  const bannerTimerRef = useRef(null);
+
+  const notify = useCallback((type, text) => {
+    if (bannerTimerRef.current) {
+      clearTimeout(bannerTimerRef.current);
+    }
+    setBanner({ type, text });
+    bannerTimerRef.current = setTimeout(() => {
+      setBanner({ type: '', text: '' });
+    }, 5000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      setFullName(user.full_name || '');
+      setAvatarUrl(user.avatar_url || '');
+      setAvatarBroken(false);
+    }
+  }, [user]);
+
+  const fetchBookings = useCallback(() => {
+    if (!user) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    api
+      .get('/bookings/me')
+      .then((res) => {
+        const raw = res.data?.bookings ?? res.data;
+        setBookings(Array.isArray(raw) ? raw : []);
+      })
+      .catch(() => setBookings([]))
+      .finally(() => setLoading(false));
+  }, [user]);
+
+  useEffect(() => {
+    fetchBookings();
+  }, [fetchBookings]);
+
+  const { upcomingBookings, pastBookings } = useMemo(() => {
+    const now = Date.now();
+    const upcoming = [];
+    const past = [];
+
+    bookings.forEach((b) => {
+      const startTime = b.start_time || b.showtime?.start_time;
+      const endTime = b.end_time || b.showtime?.end_time;
+      const startTs = startTime ? new Date(startTime).getTime() : 0;
+      const cutoffTs = endTime
+        ? new Date(endTime).getTime()
+        : startTs + 2 * 60 * 60 * 1000;
+      const status = String(b.status || '').toUpperCase();
+
+      if (cutoffTs >= now && status === 'CONFIRMED') {
+        upcoming.push(b);
+      } else {
+        past.push(b);
+      }
+    });
+
+    return { upcomingBookings: upcoming, pastBookings: past };
+  }, [bookings]);
+
+  const handleSaveProfile = async (e) => {
+    e.preventDefault();
+    const trimmedName = fullName.trim();
+    const trimmedAvatar = avatarUrl.trim();
+
+    if (!trimmedName) {
+      notify('error', 'Full name cannot be empty.');
+      return;
+    }
+
+    setSavingProfile(true);
+    try {
+      const res = await api.put('/users/me', {
+        full_name: trimmedName,
+        avatar_url: trimmedAvatar,
+      });
+
+      const updatedUser = res.data?.user || {
+        ...user,
+        full_name: trimmedName,
+        avatar_url: trimmedAvatar,
+      };
+
+      if (typeof auth.updateUser === 'function') {
+        auth.updateUser(updatedUser);
+      } else if (typeof auth.setUser === 'function') {
+        auth.setUser(updatedUser);
+      }
+      if (localStorage.getItem('user')) {
+        localStorage.setItem('user', JSON.stringify(updatedUser));
+      }
+
+      setFullName(updatedUser.full_name || trimmedName);
+      setAvatarUrl(updatedUser.avatar_url || trimmedAvatar);
+      setAvatarBroken(false);
+      notify('success', 'Profile updated successfully.');
+    } catch (err) {
+      notify('error', err.response?.data?.error || 'Failed to update profile.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const confirmCancelBooking = async () => {
+    if (!bookingToCancel) return;
+
+    const bookingId = bookingToCancel.booking_id || bookingToCancel.id;
+    const movieTitle =
+      bookingToCancel.movie_title ||
+      bookingToCancel.showtime?.movie_title ||
+      bookingToCancel.movie?.title ||
+      'this show';
+
+    setCancelling(true);
+    setCancelError('');
+    try {
+      await api.post(`/bookings/${bookingId}/cancel`);
+
+      setBookings((prev) =>
+        prev.map((item) =>
+          (item.booking_id || item.id) === bookingId
+            ? { ...item, status: 'CANCELLED' }
+            : item
+        )
+      );
+
+      if (selectedTicket && (selectedTicket.booking_id || selectedTicket.id) === bookingId) {
+        setSelectedTicket(null);
+      }
+
+      setBookingToCancel(null);
+      notify('success', `Booking for "${movieTitle}" cancelled and seats released.`);
+    } catch (err) {
+      setCancelError(
+        err.response?.data?.error || 'Unable to cancel booking. Please try again.'
+      );
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  const handleLogout = () => {
+    logout();
+    navigate('/');
+  };
+
+  if (!user) {
+    return (
+      <div className="container" style={{ textAlign: 'center', padding: '3rem 1rem' }}>
+        <h2>Please sign in to view your profile and bookings</h2>
+        <Link to="/" className="btn btn-pink" style={{ marginTop: '1rem' }}>
+          Go to Home
+        </Link>
+      </div>
+    );
+  }
+
+  const formatSeats = (b) => {
+    if (typeof b.seats === 'string' && b.seats.trim()) {
+      return b.seats;
+    }
+    if (Array.isArray(b.seats) && b.seats.length > 0) {
+      return b.seats
+        .map((s) => `${s.row_label || ''}${s.seat_number || ''}`)
+        .filter(Boolean)
+        .join(', ');
+    }
+    if (typeof b.seat_labels === 'string' && b.seat_labels) {
+      return b.seat_labels;
+    }
+    return 'Reserved';
+  };
+
+  const getReminderLabel = (startTime) => {
+    if (!startTime) return null;
+    const diffMs = new Date(startTime).getTime() - Date.now();
+    if (diffMs <= 0) return 'Show in progress';
+
+    const totalHours = Math.floor(diffMs / (1000 * 60 * 60));
+    const mins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+
+    if (totalHours < 24) {
+      return totalHours > 0
+        ? `Reminder: Starts in ${totalHours}h ${mins}m`
+        : `Reminder: Starts in ${mins}m`;
+    }
+    const days = Math.floor(totalHours / 24);
+    return `Starts in ${days} day${days > 1 ? 's' : ''}`;
+  };
+
+  const renderBookingRow = (b, isUpcoming = false) => {
+    const rowId = b.booking_id || b.id;
+    const movieTitle =
+      b.movie_title || b.showtime?.movie_title || b.movie?.title || 'Movie Booking';
+    const posterUrl = b.poster_url || b.movie?.poster_url || '';
+    const theaterName = b.theater_name || b.showtime?.theater_name || 'Cinema Hall';
+    const cityName = b.city_name || b.city || b.showtime?.city_name || '';
+    const startTime = b.start_time || b.showtime?.start_time;
+    const status = String(b.status || 'CONFIRMED').toUpperCase();
+    const reminderText = isUpcoming ? getReminderLabel(startTime) : null;
+
+    return (
+      <div key={rowId} className="history-row-card">
+        <div className="history-row-left">
+          <div className="history-poster-thumb">
+            {posterUrl && !brokenImages[rowId] ? (
+              <img
+                src={posterUrl}
+                alt={movieTitle}
+                onError={() => setBrokenImages((prev) => ({ ...prev, [rowId]: true }))}
+              />
+            ) : (
+              <div
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: '#fdf2f8',
+                }}
+              >
+                <Film size={22} color="#e93578" />
+              </div>
+            )}
+          </div>
+
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <span style={{ fontSize: '0.72rem', color: '#9ca3af' }}>Booked for:</span>
+              {reminderText && (
+                <span
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.25rem',
+                    fontSize: '0.7rem',
+                    fontWeight: 600,
+                    color: '#be185d',
+                    backgroundColor: '#fdf2f8',
+                    border: '1px solid #fbcfe8',
+                    padding: '0.1rem 0.5rem',
+                    borderRadius: '999px',
+                  }}
+                >
+                  <BellRing size={11} /> {reminderText}
+                </span>
+              )}
+            </div>
+
+            <div style={{ fontWeight: 700, fontSize: '0.96rem', color: '#111827' }}>
+              {movieTitle}
+            </div>
+            <div style={{ fontSize: '0.78rem', color: '#6b7280' }}>
+              {[theaterName, cityName].filter(Boolean).join(', ')}
+            </div>
+            <div style={{ fontSize: '0.74rem', color: '#9ca3af', marginTop: '0.15rem' }}>
+              {startTime
+                ? new Date(startTime).toLocaleString([], {
+                    day: '2-digit',
+                    month: 'short',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                : ''}{' '}
+              -{' '}
+              <strong
+                style={{
+                  color:
+                    status === 'CONFIRMED'
+                      ? '#16a34a'
+                      : status === 'CANCELLED'
+                      ? '#dc2626'
+                      : '#6b7280',
+                }}
+              >
+                {status}
+              </strong>
+            </div>
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
+          {isUpcoming && status !== 'CANCELLED' && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              style={{ borderColor: '#fca5a5', color: '#dc2626' }}
+              onClick={() => {
+                setCancelError('');
+                setBookingToCancel(b);
+              }}
+            >
+              <Ban size={14} /> Cancel Booking
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="btn btn-pink btn-sm"
+            onClick={() => setSelectedTicket(b)}
+          >
+            View Ticket
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  const selectedTicketId = selectedTicket
+    ? selectedTicket.booking_id || selectedTicket.id
+    : null;
+  const selectedTicketPoster = selectedTicket
+    ? selectedTicket.poster_url || selectedTicket.movie?.poster_url || ''
+    : '';
+  const selectedTicketMovieTitle = selectedTicket
+    ? selectedTicket.movie_title ||
+      selectedTicket.showtime?.movie_title ||
+      selectedTicket.movie?.title ||
+      'Movie'
+    : 'Movie';
+
+  return (
+    <div className="container" style={{ paddingTop: '1.5rem' }}>
+      <div className="breadcrumb" style={{ maxWidth: '860px', margin: '0 auto 1.25rem' }}>
+        <Link to="/">Home</Link>
+        <span>/</span>
+        <span className="current">
+          {activeTab === 'profile' ? 'My Profile' : 'My Bookings'}
+        </span>
+      </div>
+
+      {banner.text && (
+        <div
+          className="error-banner"
+          style={
+            banner.type === 'success'
+              ? {
+                  backgroundColor: '#ecfdf5',
+                  borderColor: '#6ee7b7',
+                  color: '#065f46',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  maxWidth: '860px',
+                  margin: '0 auto 1rem',
+                }
+              : {
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  maxWidth: '860px',
+                  margin: '0 auto 1rem',
+                }
+          }
+        >
+          {banner.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+          <span>{banner.text}</span>
+        </div>
+      )}
+
+      {activeTab === 'profile' ? (
+        <div className="profile-banner-card">
+          <div className="profile-gradient-top">
+            <div className="profile-avatar-circle">
+              {avatarUrl && !avatarBroken ? (
+                <img
+                  src={avatarUrl}
+                  alt={fullName || user.full_name}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  onError={() => setAvatarBroken(true)}
+                />
+              ) : (
+                (fullName || user.full_name || 'U').slice(0, 1).toUpperCase()
+              )}
+            </div>
+            <div>
+              <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>
+                Hi, {fullName || user.full_name}
+              </h2>
+              <p style={{ fontSize: '0.8rem', opacity: 0.9 }}>
+                Signed in via {user.auth_provider || 'email'}
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveProfile} style={{ padding: '1.75rem 2.25rem' }}>
+            <h3 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '1.25rem' }}>
+              Personal Details
+            </h3>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '160px 1fr',
+                gap: '1rem',
+                alignItems: 'center',
+                marginBottom: '1rem',
+              }}
+            >
+              <label
+                htmlFor="profile-fullname"
+                style={{ fontSize: '0.85rem', color: '#4b5563', fontWeight: 500 }}
+              >
+                Full Name
+              </label>
+              <input
+                id="profile-fullname"
+                type="text"
+                className="input"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+              />
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '160px 1fr',
+                gap: '1rem',
+                alignItems: 'center',
+                marginBottom: '1rem',
+              }}
+            >
+              <label
+                htmlFor="profile-avatar"
+                style={{ fontSize: '0.85rem', color: '#4b5563', fontWeight: 500 }}
+              >
+                Avatar URL
+              </label>
+              <input
+                id="profile-avatar"
+                type="url"
+                className="input"
+                placeholder="https://example.com/avatar.jpg"
+                value={avatarUrl}
+                onChange={(e) => {
+                  setAvatarUrl(e.target.value);
+                  setAvatarBroken(false);
+                }}
+              />
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '160px 1fr',
+                gap: '1rem',
+                alignItems: 'center',
+                marginBottom: '1rem',
+              }}
+            >
+              <span style={{ fontSize: '0.85rem', color: '#4b5563', fontWeight: 500 }}>
+                Email Address
+              </span>
+              <div
+                style={{
+                  padding: '0.65rem 0.85rem',
+                  borderRadius: '8px',
+                  backgroundColor: '#fef9c3',
+                  border: '1px solid #fde047',
+                  fontSize: '0.88rem',
+                  fontWeight: 600,
+                  color: '#111827',
+                }}
+              >
+                {user.email}
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '160px 1fr',
+                gap: '1rem',
+                alignItems: 'center',
+                marginBottom: '1.5rem',
+              }}
+            >
+              <span style={{ fontSize: '0.85rem', color: '#4b5563', fontWeight: 500 }}>
+                Account Role
+              </span>
+              <span style={{ fontSize: '0.85rem', fontWeight: 600, textTransform: 'capitalize' }}>
+                {user.role || 'user'}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+              <button
+                type="button"
+                className="btn btn-outline"
+                style={{ borderColor: '#fca5a5', color: '#dc2626' }}
+                onClick={handleLogout}
+              >
+                <LogOut size={15} /> Log out
+              </button>
+
+              <button type="submit" className="btn btn-pink" disabled={savingProfile}>
+                <Save size={15} /> {savingProfile ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : (
+        <div style={{ maxWidth: '860px', margin: '0 auto' }}>
+          {loading ? (
+            <p style={{ color: '#6b7280', textAlign: 'center', padding: '2rem' }}>
+              Loading your bookings...
+            </p>
+          ) : bookings.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '4rem 1rem' }}>
+              <Ticket size={46} color="#e93578" style={{ margin: '0 auto 0.75rem' }} />
+              <h2 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '0.4rem' }}>
+                You have no booking history !
+              </h2>
+              <p style={{ fontSize: '0.86rem', color: '#6b7280', marginBottom: '1.25rem' }}>
+                Explore movies and reserve your favorite seats today.
+              </p>
+              <Link to="/movies" className="btn btn-pink">
+                Browse Movies
+              </Link>
+            </div>
+          ) : (
+            <>
+              {upcomingBookings.length > 0 && (
+                <section style={{ marginBottom: '2rem' }}>
+                  <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '0.85rem' }}>
+                    Upcoming movies
+                  </h2>
+                  {upcomingBookings.map((b) => renderBookingRow(b, true))}
+                </section>
+              )}
+
+              {pastBookings.length > 0 && (
+                <section>
+                  <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '0.85rem' }}>
+                    Past movies
+                  </h2>
+                  {pastBookings.map((b) => renderBookingRow(b, false))}
+                </section>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Custom Cancel Booking Confirmation Modal */}
+      {bookingToCancel && (
+        <div
+          className="modal-backdrop"
+          onClick={() => !cancelling && setBookingToCancel(null)}
+        >
+          <div
+            className="modal-card"
+            style={{ maxWidth: '420px', textAlign: 'center' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div
+              style={{
+                width: '44px',
+                height: '44px',
+                borderRadius: '999px',
+                backgroundColor: '#fef2f2',
+                color: '#dc2626',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto 0.85rem',
+              }}
+            >
+              <Ban size={20} />
+            </div>
+
+            <h3 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#111827', marginBottom: '0.4rem' }}>
+              Cancel Booking for "
+              {bookingToCancel.movie_title ||
+                bookingToCancel.showtime?.movie_title ||
+                bookingToCancel.movie?.title ||
+                'this show'}
+              "?
+            </h3>
+            <p style={{ fontSize: '0.85rem', color: '#6b7280', marginBottom: '1.25rem', lineHeight: 1.5 }}>
+              Your reserved seats (<strong>{formatSeats(bookingToCancel)}</strong>) at{' '}
+              <strong>
+                {[bookingToCancel.theater_name || 'the cinema', bookingToCancel.city_name || bookingToCancel.city]
+                  .filter(Boolean)
+                  .join(', ')}
+              </strong>{' '}
+              will be released immediately for other moviegoers.
+            </p>
+
+            {cancelError && <div className="error-banner">{cancelError}</div>}
+
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '0.75rem' }}>
+              <button
+                type="button"
+                className="btn btn-outline"
+                disabled={cancelling}
+                onClick={() => setBookingToCancel(null)}
+              >
+                Keep Ticket
+              </button>
+              <button
+                type="button"
+                className="btn btn-pink"
+                style={{ backgroundColor: '#dc2626' }}
+                disabled={cancelling}
+                onClick={confirmCancelBooking}
+              >
+                {cancelling ? 'Cancelling...' : 'Yes, Cancel Booking'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Perforated Cinema Ticket Modal: Details + Time on Left, Whole Movie Poster on Right */}
+      {selectedTicket && (
+        <div className="modal-backdrop" onClick={() => setSelectedTicket(null)}>
+          <div className="cinema-ticket-modal" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setSelectedTicket(null)}
+            >
+              <X size={18} />
+            </button>
+
+            <div className="ticket-barcode-left">
+              <div className="barcode-lines-vertical" />
+            </div>
+
+            <div className="ticket-main-col">
+              <div
+                style={{
+                  display: 'inline-block',
+                  backgroundColor: '#e93578',
+                  color: '#ffffff',
+                  fontWeight: 800,
+                  fontSize: '0.9rem',
+                  letterSpacing: '1px',
+                  padding: '0.35rem 1rem',
+                  borderRadius: '4px',
+                  marginBottom: '0.9rem',
+                }}
+              >
+                CINEMA TICKET
+              </div>
+
+              <div className="summary-row" style={{ fontSize: '0.78rem' }}>
+                <span>THEATRE / SCREEN:</span>
+                <strong style={{ color: '#111827', textAlign: 'right' }}>
+                  {[
+                    selectedTicket.theater_name,
+                    selectedTicket.city_name || selectedTicket.city,
+                    selectedTicket.screen_name || 'Screen 1',
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}{' '}
+                  - SEAT: {formatSeats(selectedTicket)}
+                </strong>
+              </div>
+
+              <div className="summary-row" style={{ fontSize: '0.78rem' }}>
+                <span>DATE:</span>
+                <strong style={{ color: '#111827' }}>
+                  {selectedTicket.start_time
+                    ? new Date(selectedTicket.start_time).toLocaleDateString('en-GB')
+                    : '-'}
+                </strong>
+              </div>
+
+              <div className="summary-row" style={{ fontSize: '0.78rem' }}>
+                <span>TIME:</span>
+                <strong style={{ color: '#111827' }}>
+                  {selectedTicket.start_time
+                    ? new Date(selectedTicket.start_time).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : '-'}
+                </strong>
+              </div>
+
+              <div className="summary-row" style={{ fontSize: '0.78rem', marginBottom: '0.8rem' }}>
+                <span>PRICE:</span>
+                <strong style={{ color: '#111827' }}>
+                  Rs.{Number(selectedTicket.total_amount || 0).toFixed(2)}
+                </strong>
+              </div>
+
+              <div
+                style={{
+                  fontSize: '1.25rem',
+                  fontWeight: 800,
+                  color: '#e93578',
+                  marginBottom: '0.2rem',
+                }}
+              >
+                {selectedTicketMovieTitle}
+              </div>
+              <div style={{ fontSize: '0.72rem', color: '#9ca3af' }}>
+                NO.: {selectedTicket.payment_ref || selectedTicket.booking_id || selectedTicket.id}
+              </div>
+            </div>
+
+            {/* Right Stub: Whole Movie Poster */}
+            <div
+              className="ticket-stub-col"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '0.85rem',
+              }}
+            >
+              <div
+                style={{
+                  width: '126px',
+                  height: '182px',
+                  borderRadius: '10px',
+                  overflow: 'hidden',
+                  border: '1px solid #e5e7eb',
+                  backgroundColor: '#111827',
+                  boxShadow: '0 6px 16px rgba(17, 24, 39, 0.14)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {selectedTicketPoster && !brokenImages[`ticket-${selectedTicketId}`] ? (
+                  <img
+                    src={selectedTicketPoster}
+                    alt={selectedTicketMovieTitle}
+                    onError={() =>
+                      setBrokenImages((prev) => ({
+                        ...prev,
+                        [`ticket-${selectedTicketId}`]: true,
+                      }))
+                    }
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                      backgroundColor: '#111827',
+                      display: 'block',
+                    }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      padding: '0.6rem',
+                      textAlign: 'center',
+                      color: '#fff',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                    }}
+                  >
+                    <Film size={26} color="#e93578" />
+                    <span style={{ fontSize: '0.7rem', fontWeight: 700, lineHeight: 1.25 }}>
+                      {selectedTicketMovieTitle}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#374151', marginTop: '0.55rem' }}>
+                {selectedTicket.format || '2D'} • {selectedTicket.language || 'Hindi'}
+              </div>
+              <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#e93578', marginTop: '0.1rem' }}>
+                SEAT: {formatSeats(selectedTicket)}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
