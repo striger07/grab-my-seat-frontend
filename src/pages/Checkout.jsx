@@ -1,4 +1,4 @@
-   import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useParams, useLocation, useNavigate, Link } from 'react-router-dom';
 import { Clock, Info, X, CheckCircle2, Ticket, ArrowLeft, ShieldAlert, Film } from 'lucide-react';
 import api from '../api/axios';
@@ -461,10 +461,7 @@ export default function Checkout() {
 
   if (confirmedData) {
     const movieTitle = showtime?.movie_title || booking?.movie_title || 'Movie Ticket';
-<<<<<<< HEAD
     const certificate = showtime?.certificate || booking?.certificate || '';
-=======
->>>>>>> edcc55c5994cbf79d9672f00d5cad68b55c3461e
     const moviePosterUrl =
       showtime?.poster_url ||
       showtime?.movie_poster ||
@@ -480,7 +477,6 @@ export default function Checkout() {
       selectedSeats.length > 0
         ? selectedSeats.map((s) => `${s.rowLabel}${s.seatNumber}`).join(', ')
         : booking?.seats || 'Reserved';
-<<<<<<< HEAD
     const seatTiersList =
       selectedSeats.length > 0
         ? [...new Set(selectedSeats.map((s) => s.seatType).filter(Boolean))].join(', ')
@@ -495,16 +491,6 @@ export default function Checkout() {
           hour: '2-digit',
           minute: '2-digit',
         })}`
-=======
-    const formattedDate = startTimeRaw
-      ? new Date(startTimeRaw).toLocaleDateString('en-GB')
-      : '-';
-    const formattedTime = startTimeRaw
-      ? new Date(startTimeRaw).toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-        })
->>>>>>> edcc55c5994cbf79d9672f00d5cad68b55c3461e
       : '-';
 
     return (
@@ -519,7 +505,6 @@ export default function Checkout() {
           </p>
         </div>
 
-<<<<<<< HEAD
         {/* Vertical M-Ticket Card */}
         <div
           style={{
@@ -541,88 +526,10 @@ export default function Checkout() {
               gap: '0.85rem',
               padding: '1.25rem 1.75rem 1.15rem 1.15rem',
               position: 'relative',
-=======
-        {/* Perforated Cinema Ticket: Details + Time on Left, Whole Movie Poster on Right */}
-        <div
-          className="cinema-ticket-modal"
-          style={{ margin: '0 auto 1.75rem', boxShadow: '0 14px 34px rgba(17, 24, 39, 0.1)' }}
-        >
-          <div className="ticket-barcode-left">
-            <div className="barcode-lines-vertical" />
-          </div>
-
-          <div className="ticket-main-col">
-            <div
-              style={{
-                display: 'inline-block',
-                backgroundColor: '#e93578',
-                color: '#ffffff',
-                fontWeight: 800,
-                fontSize: '0.9rem',
-                letterSpacing: '1px',
-                padding: '0.35rem 1rem',
-                borderRadius: '4px',
-                marginBottom: '0.9rem',
-              }}
-            >
-              CINEMA TICKET
-            </div>
-
-            <div className="summary-row" style={{ fontSize: '0.78rem' }}>
-              <span>THEATRE / SCREEN:</span>
-              <strong style={{ color: '#111827', textAlign: 'right' }}>
-                {[theaterLabel, cityLabel, screenLabel].filter(Boolean).join(', ')} - SEAT:{' '}
-                {seatCodes}
-              </strong>
-            </div>
-
-            <div className="summary-row" style={{ fontSize: '0.78rem' }}>
-              <span>DATE:</span>
-              <strong style={{ color: '#111827' }}>{formattedDate}</strong>
-            </div>
-
-            <div className="summary-row" style={{ fontSize: '0.78rem' }}>
-              <span>TIME:</span>
-              <strong style={{ color: '#111827' }}>{formattedTime}</strong>
-            </div>
-
-            <div className="summary-row" style={{ fontSize: '0.78rem', marginBottom: '0.8rem' }}>
-              <span>PRICE:</span>
-              <strong style={{ color: '#111827' }}>
-                Rs.{Number(confirmedData.total_amount).toFixed(2)}
-              </strong>
-            </div>
-
-            <div
-              style={{
-                fontSize: '1.25rem',
-                fontWeight: 800,
-                color: '#e93578',
-                marginBottom: '0.2rem',
-              }}
-            >
-              {movieTitle}
-            </div>
-            <div style={{ fontSize: '0.72rem', color: '#9ca3af' }}>
-              NO.: {confirmedData.payment_ref} ({confirmedData.payment_method})
-            </div>
-          </div>
-
-          {/* Right Stub: Whole Movie Poster */}
-          <div
-            className="ticket-stub-col"
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              padding: '0.85rem',
->>>>>>> edcc55c5994cbf79d9672f00d5cad68b55c3461e
             }}
           >
             <div
               style={{
-<<<<<<< HEAD
                 width: '72px',
                 height: '104px',
                 borderRadius: '10px',
@@ -630,15 +537,6 @@ export default function Checkout() {
                 backgroundColor: '#111827',
                 border: '1px solid #e5e7eb',
                 flexShrink: 0,
-=======
-                width: '126px',
-                height: '182px',
-                borderRadius: '10px',
-                overflow: 'hidden',
-                border: '1px solid #e5e7eb',
-                backgroundColor: '#111827',
-                boxShadow: '0 6px 16px rgba(17, 24, 39, 0.14)',
->>>>>>> edcc55c5994cbf79d9672f00d5cad68b55c3461e
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
@@ -652,17 +550,11 @@ export default function Checkout() {
                   style={{
                     width: '100%',
                     height: '100%',
-<<<<<<< HEAD
                     objectFit: 'cover',
-=======
-                    objectFit: 'contain',
-                    backgroundColor: '#111827',
->>>>>>> edcc55c5994cbf79d9672f00d5cad68b55c3461e
                     display: 'block',
                   }}
                 />
               ) : (
-<<<<<<< HEAD
                 <Film size={24} color="#e93578" />
               )}
             </div>
@@ -822,33 +714,6 @@ export default function Checkout() {
             <strong style={{ color: '#111827', fontSize: '0.98rem', fontWeight: 800 }}>
               ₹{Number(confirmedData.total_amount).toFixed(2)}
             </strong>
-=======
-                <div
-                  style={{
-                    padding: '0.6rem',
-                    textAlign: 'center',
-                    color: '#fff',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    gap: '0.35rem',
-                  }}
-                >
-                  <Film size={26} color="#e93578" />
-                  <span style={{ fontSize: '0.7rem', fontWeight: 700, lineHeight: 1.25 }}>
-                    {movieTitle}
-                  </span>
-                </div>
-              )}
-            </div>
-
-            <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#374151', marginTop: '0.55rem' }}>
-              {showtime?.format || '2D'} • {showtime?.language || 'Hindi'}
-            </div>
-            <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#e93578', marginTop: '0.1rem' }}>
-              SEAT: {seatCodes}
-            </div>
->>>>>>> edcc55c5994cbf79d9672f00d5cad68b55c3461e
           </div>
         </div>
 
