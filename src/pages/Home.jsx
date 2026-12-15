@@ -4,6 +4,8 @@ import { Search, Star, Film, Clock, MapPin, Armchair, Ticket } from 'lucide-reac
 import api from '../api/axios';
 import { useCity } from '../context/CityContext';
 
+const FEATURED_MOVIE_STORAGE_KEY = 'gms_featured_movie_id_v1';
+
 export default function Home() {
   const { selectedCity } = useCity();
   const navigate = useNavigate();
@@ -12,7 +14,7 @@ export default function Home() {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [brokenImages, setBrokenImages] = useState({});
-  //fetching movies from the backend api /api/v1/movies and storing them in the movies state
+
   useEffect(() => {
     setLoading(true);
     api
@@ -54,7 +56,23 @@ export default function Home() {
     return (tagged.length > 0 ? tagged : filtered).slice(0, 4);
   }, [filtered]);
 
-  const featuredMovie = filtered[0];
+  const featuredMovie = useMemo(() => {
+    if (filtered.length === 0) return null;
+    const backendFeatured = filtered.find((m) => Boolean(m.is_featured));
+    if (backendFeatured) return backendFeatured;
+
+    try {
+      const savedId = localStorage.getItem(FEATURED_MOVIE_STORAGE_KEY);
+      if (savedId) {
+        const localFeatured = filtered.find((m) => String(m.id) === String(savedId));
+        if (localFeatured) return localFeatured;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    return filtered[0];
+  }, [filtered]);
 
   const formatMeta = (movie) => {
     const mins = movie.duration_mins ? `${movie.duration_mins}m` : '';
@@ -116,24 +134,75 @@ export default function Home() {
     <div className="container">
       {/* Hero Banner + Floating Search Bar */}
       <div className="hero-wrapper">
-        <div className="hero-banner">
+        <div
+          className="hero-banner"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '2rem',
+            padding: '2.25rem 2.75rem 3.25rem',
+            overflow: 'hidden',
+          }}
+        >
           {featuredMovie?.poster_url && !brokenImages[featuredMovie.id] && (
             <img
               src={featuredMovie.poster_url}
               alt=""
               className="hero-bg-img"
+              style={{
+                filter: 'blur(18px) brightness(0.45)',
+                transform: 'scale(1.12)',
+              }}
               onError={() =>
                 setBrokenImages((prev) => ({ ...prev, [featuredMovie.id]: true }))
               }
             />
           )}
-          <div className="hero-content">
-            <h1>Redefined Movie Experience!</h1>
+
+          <div className="hero-content" style={{ flex: 1, minWidth: 0 }}>
+            {featuredMovie && (
+              <span
+                style={{
+                  display: 'inline-block',
+                  backgroundColor: 'rgba(233, 53, 120, 0.92)',
+                  color: '#fff',
+                  fontSize: '0.72rem',
+                  fontWeight: 700,
+                  letterSpacing: '0.8px',
+                  textTransform: 'uppercase',
+                  padding: '0.25rem 0.7rem',
+                  borderRadius: '999px',
+                  marginBottom: '0.65rem',
+                }}
+              >
+                Featured Movie
+              </span>
+            )}
+
+            <h1 style={{ marginBottom: '0.4rem' }}>
+              {featuredMovie ? featuredMovie.title : 'Redefined Movie Experience!'}
+            </h1>
+
+            {featuredMovie && formatMeta(featuredMovie) && (
+              <div
+                style={{
+                  fontSize: '0.84rem',
+                  fontWeight: 600,
+                  color: '#fbcfe8',
+                  marginBottom: '0.5rem',
+                }}
+              >
+                {formatMeta(featuredMovie)}
+              </div>
+            )}
+
             <p>
               {selectedCity
                 ? `Discover blockbusters and reserve the best seats in ${selectedCity.name}.`
                 : 'Discover blockbusters and reserve the best seats near you.'}
             </p>
+
             <button
               type="button"
               className="btn btn-pink"
@@ -144,6 +213,52 @@ export default function Home() {
               Book Now
             </button>
           </div>
+
+          {featuredMovie && (
+            <div
+              onClick={() => navigate(`/movies/${featuredMovie.id}`)}
+              title={`View ${featuredMovie.title}`}
+              style={{
+                position: 'relative',
+                zIndex: 2,
+                flexShrink: 0,
+                width: '175px',
+                height: '250px',
+                borderRadius: '14px',
+                overflow: 'hidden',
+                border: '2px solid rgba(255, 255, 255, 0.28)',
+                boxShadow: '0 16px 36px rgba(0, 0, 0, 0.45)',
+                backgroundColor: '#111827',
+                cursor: 'pointer',
+              }}
+            >
+              {featuredMovie.poster_url && !brokenImages[featuredMovie.id] ? (
+                <img
+                  src={featuredMovie.poster_url}
+                  alt={featuredMovie.title}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    display: 'block',
+                  }}
+                  onError={() =>
+                    setBrokenImages((prev) => ({ ...prev, [featuredMovie.id]: true }))
+                  }
+                />
+              ) : (
+                <div
+                  className="poster-placeholder"
+                  style={{ height: '100%', padding: '1rem', textAlign: 'center' }}
+                >
+                  <Film size={32} color="#e93578" />
+                  <span style={{ color: '#fff', fontWeight: 700, fontSize: '0.85rem' }}>
+                    {featuredMovie.title}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="hero-search-float">

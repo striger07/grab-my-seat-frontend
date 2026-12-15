@@ -1,6 +1,6 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { Star, Film } from 'lucide-react';
+import { Star, Film, X } from 'lucide-react';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 
@@ -21,7 +21,6 @@ export default function MovieDetails() {
   const [reviewText, setReviewText] = useState('');
   const [reviews, setReviews] = useState([]);
   const [submitting, setSubmitting] = useState(false);
-  const reviewBoxRef = useRef(null);
 
   const loadReviews = () =>
     api
@@ -52,20 +51,16 @@ export default function MovieDetails() {
       .finally(() => setLoading(false));
   }, [id]);
 
-  // Close the Ratings and Review popover when clicking/tapping anywhere outside it
+  // Close the centered review modal when pressing Escape
   useEffect(() => {
     if (!rateOpen) return;
-    const handleOutsideClick = (e) => {
-      if (reviewBoxRef.current && !reviewBoxRef.current.contains(e.target)) {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') {
         setRateOpen(false);
       }
     };
-    document.addEventListener('pointerdown', handleOutsideClick);
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => {
-      document.removeEventListener('pointerdown', handleOutsideClick);
-      document.removeEventListener('mousedown', handleOutsideClick);
-    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, [rateOpen]);
 
   const existingUserReview = useMemo(() => {
@@ -88,7 +83,7 @@ export default function MovieDetails() {
     );
   }, [reviews, user]);
 
-  const openRatingPopoverWithScore = (chosenScore = null) => {
+  const openRatingModalWithScore = (chosenScore = null) => {
     if (!user) {
       alert('Please sign in to rate and review this movie.');
       return;
@@ -115,7 +110,7 @@ export default function MovieDetails() {
       return;
     }
 
-    openRatingPopoverWithScore(null);
+    openRatingModalWithScore(null);
   };
 
   const handleAddReview = async (e) => {
@@ -226,7 +221,7 @@ export default function MovieDetails() {
 
       {/* Ratings and Review */}
       <h2 className="section-title" style={{ marginBottom: '0.85rem' }}>Ratings and Review</h2>
-      <div className="review-summary-bar" ref={reviewBoxRef} style={{ position: 'relative' }}>
+      <div className="review-summary-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
           <span
             style={{
@@ -254,7 +249,7 @@ export default function MovieDetails() {
                   type="button"
                   aria-label={`Rate ${starNum} star${starNum > 1 ? 's' : ''}`}
                   onMouseEnter={() => setSummaryHoverRating(starNum)}
-                  onClick={() => openRatingPopoverWithScore(starNum)}
+                  onClick={() => openRatingModalWithScore(starNum)}
                   style={{
                     background: 'none',
                     border: 'none',
@@ -285,68 +280,127 @@ export default function MovieDetails() {
         >
           {existingUserReview ? 'Edit Review' : 'Rate Now'}
         </button>
-
-        {rateOpen && (
-          <form
-            onSubmit={handleAddReview}
-            style={{
-              position: 'absolute',
-              right: '1rem',
-              top: '115%',
-              background: '#fff',
-              border: '1px solid #e5e7eb',
-              borderRadius: '10px',
-              padding: '1rem',
-              boxShadow: '0 12px 28px rgba(0,0,0,0.12)',
-              width: '280px',
-              zIndex: 30,
-            }}
-          >
-            <div style={{ fontSize: '0.82rem', fontWeight: 700, marginBottom: '0.4rem' }}>
-              Ratings and Review
-            </div>
-            <div style={{ display: 'flex', gap: '0.3rem', marginBottom: '0.6rem' }}>
-              {[1, 2, 3, 4, 5].map((num) => {
-                const active = num <= (hoverRating || userRating);
-                return (
-                  <button
-                    key={num}
-                    type="button"
-                    onMouseEnter={() => setHoverRating(num)}
-                    onMouseLeave={() => setHoverRating(0)}
-                    onClick={() => setUserRating(num)}
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
-                  >
-                    <Star
-                      size={20}
-                      fill={active ? '#f59e0b' : 'none'}
-                      color={active ? '#f59e0b' : '#d1d5db'}
-                      style={{ pointerEvents: 'none' }}
-                    />
-                  </button>
-                );
-              })}
-            </div>
-            <textarea
-              className="input"
-              rows={3}
-              placeholder="Write your review..."
-              value={reviewText}
-              onChange={(e) => setReviewText(e.target.value)}
-              style={{ marginBottom: '0.6rem', fontSize: '0.82rem' }}
-              required
-            />
-            <button
-              type="submit"
-              className="btn btn-pink btn-sm"
-              style={{ width: '100%' }}
-              disabled={submitting}
-            >
-              {submitting ? 'Submitting...' : existingUserReview ? 'Update Review' : 'Submit'}
-            </button>
-          </form>
-        )}
       </div>
+
+      {/* Centered Ratings & Review Modal (Add & Edit) */}
+      {rateOpen && (
+        <div className="modal-backdrop" onClick={() => setRateOpen(false)}>
+          <div
+            className="modal-card"
+            style={{ maxWidth: '480px', width: '92%', padding: '1.75rem' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              className="modal-close"
+              onClick={() => setRateOpen(false)}
+              aria-label="Close review modal"
+            >
+              <X size={20} />
+            </button>
+
+            <h3 style={{ fontSize: '1.15rem', fontWeight: 800, marginBottom: '0.25rem' }}>
+              {existingUserReview ? 'Edit Your Review' : 'Rate & Review'}
+            </h3>
+            <p style={{ fontSize: '0.84rem', color: '#6b7280', marginBottom: '1.1rem' }}>
+              {movie.title}
+            </p>
+
+            <form onSubmit={handleAddReview}>
+              <div style={{ marginBottom: '1rem' }}>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: '0.82rem',
+                    fontWeight: 700,
+                    color: '#374151',
+                    marginBottom: '0.45rem',
+                  }}
+                >
+                  Your Rating
+                </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  {[1, 2, 3, 4, 5].map((num) => {
+                    const active = num <= (hoverRating || userRating);
+                    return (
+                      <button
+                        key={num}
+                        type="button"
+                        onMouseEnter={() => setHoverRating(num)}
+                        onMouseLeave={() => setHoverRating(0)}
+                        onClick={() => setUserRating(num)}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          cursor: 'pointer',
+                          padding: '2px',
+                          transform: active ? 'scale(1.1)' : 'scale(1)',
+                          transition: 'transform 0.12s ease',
+                        }}
+                      >
+                        <Star
+                          size={28}
+                          fill={active ? '#f59e0b' : 'none'}
+                          color={active ? '#f59e0b' : '#d1d5db'}
+                          style={{ pointerEvents: 'none' }}
+                        />
+                      </button>
+                    );
+                  })}
+                  <span style={{ fontSize: '0.85rem', fontWeight: 700, color: '#111827', marginLeft: '0.35rem' }}>
+                    {hoverRating || userRating} / 5
+                  </span>
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '1.25rem' }}>
+                <label
+                  style={{
+                    display: 'block',
+                    fontSize: '0.82rem',
+                    fontWeight: 700,
+                    color: '#374151',
+                    marginBottom: '0.45rem',
+                  }}
+                >
+                  Your Review
+                </label>
+                <textarea
+                  className="input"
+                  rows={5}
+                  placeholder="Share what you liked about the story, acting, or visuals..."
+                  value={reviewText}
+                  onChange={(e) => setReviewText(e.target.value)}
+                  style={{ fontSize: '0.9rem', lineHeight: 1.5 }}
+                  required
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '0.65rem', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => setRateOpen(false)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-pink"
+                  style={{ minWidth: '140px' }}
+                  disabled={submitting}
+                >
+                  {submitting
+                    ? 'Submitting...'
+                    : existingUserReview
+                    ? 'Update Review'
+                    : 'Submit Review'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {reviews.length === 0 ? (
         <p style={{ fontSize: '0.88rem', color: '#6b7280', marginBottom: '2rem' }}>

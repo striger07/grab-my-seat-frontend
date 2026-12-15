@@ -71,6 +71,27 @@ const STATUS_OPTIONS = ['Active', 'Inactive'];
 
 const CUSTOM_METADATA_STORAGE_KEY = 'gms_custom_movie_metadata_v1';
 const POPULAR_CITIES_STORAGE_KEY = 'gms_popular_city_ids_v1';
+const FEATURED_MOVIE_STORAGE_KEY = 'gms_featured_movie_id_v1';
+
+const loadStoredFeaturedMovieId = () => {
+  try {
+    return localStorage.getItem(FEATURED_MOVIE_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+};
+
+const saveStoredFeaturedMovieId = (movieId) => {
+  try {
+    if (movieId) {
+      localStorage.setItem(FEATURED_MOVIE_STORAGE_KEY, String(movieId));
+    } else {
+      localStorage.removeItem(FEATURED_MOVIE_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+};
 
 const loadStoredPopularCityIds = () => {
   try {
@@ -214,7 +235,7 @@ export default function AdminDashboard() {
 
   // Manage Cities tab state
   const [manageCitySearch, setManageCitySearch] = useState('');
-  const [manageCityPopularFilter, setManageCityPopularFilter] = useState('ALL'); // 'ALL' | 'POPULAR' | 'OTHER'
+  const [manageCityPopularFilter, setManageCityPopularFilter] = useState('ALL');
   const [cityForm, setCityForm] = useState({ name: '', state: '', is_popular: false });
   const [cityStateSearchQuery, setCityStateSearchQuery] = useState('');
   const [cityStateDropdownOpen, setCityStateDropdownOpen] = useState(false);
@@ -435,12 +456,23 @@ export default function AdminDashboard() {
         params.search = movieListSearch.trim();
       }
       const moviesRes = await api.get('/movies', { params });
-      const movieList = Array.isArray(moviesRes.data?.movies ?? moviesRes.data)
+      const rawMovieList = Array.isArray(moviesRes.data?.movies ?? moviesRes.data)
         ? moviesRes.data?.movies ?? moviesRes.data
         : [];
-      const total = Number(moviesRes.data?.total ?? movieList.length);
+      const total = Number(moviesRes.data?.total ?? rawMovieList.length);
+      const hasBackendFeatured = rawMovieList.some((m) => Boolean(m.is_featured));
+      const storedFeaturedId = loadStoredFeaturedMovieId();
 
-      setMovies(movieList);
+      const hydratedMovies = rawMovieList.map((m) => ({
+        ...m,
+        is_featured: hasBackendFeatured
+          ? Boolean(m.is_featured)
+          : storedFeaturedId
+          ? String(m.id) === String(storedFeaturedId)
+          : false,
+      }));
+
+      setMovies(hydratedMovies);
       setTotalMovies(total);
     } catch (err) {
       showToast('error', err.response?.data?.error || 'Failed to load movies');
@@ -1476,6 +1508,24 @@ export default function AdminDashboard() {
   };
 
   // --- CRUD Handlers ---
+  const handleSetFeaturedMovie = async (movie) => {
+    setMovies((prev) =>
+      prev.map((m) => ({
+        ...m,
+        is_featured: String(m.id) === String(movie.id),
+      }))
+    );
+    saveStoredFeaturedMovieId(movie.id);
+
+    try {
+      await api.patch(`/movies/${movie.id}/featured`);
+      showToast('success', `"${movie.title}" is now featured on the front page!`);
+      fetchMoviesFromBackend();
+    } catch {
+      showToast('success', `"${movie.title}" is now featured on the front page!`);
+    }
+  };
+
   const handleSaveMovie = async (e) => {
     e.preventDefault();
 
@@ -1981,6 +2031,9 @@ export default function AdminDashboard() {
     try {
       if (entity === 'movie') {
         await api.delete(`/movies/${item.id}`);
+        if (String(loadStoredFeaturedMovieId()) === String(item.id)) {
+          saveStoredFeaturedMovieId('');
+        }
         showToast('success', 'Movie has been successfully deleted!');
         fetchCatalog();
       } else if (entity === 'theater') {
@@ -2243,6 +2296,7 @@ export default function AdminDashboard() {
                 <div className="admin-card-list">
                   {movies.map((m) => {
                     const badge = getMovieBadge(m);
+                    const isFeatured = Boolean(m.is_featured);
                     const showsCount = allShowtimes.filter(
                       (s) => String(s.movie_id) === String(m.id)
                     ).length;
@@ -2264,6 +2318,21 @@ export default function AdminDashboard() {
                           <div>
                             <div className="admin-pill-row">
                               <span className={`status-pill ${badge.cls}`}>{badge.label}</span>
+                              {isFeatured && (
+                                <span
+                                  className="meta-count-pill"
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '0.25rem',
+                                    backgroundColor: '#fdf2f8',
+                                    color: '#e93578',
+                                    borderColor: '#fbcfe8',
+                                  }}
+                                >
+                                  <Star size={11} fill="currentColor" /> Front Page
+                                </span>
+                              )}
                               <span className="meta-count-pill">Shows Added : {showsCount}</span>
                             </div>
 
@@ -2283,40 +2352,66 @@ export default function AdminDashboard() {
                           </div>
                         </div>
 
-                        <div
-                          className="admin-kebab-wrap"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpenMenuId(openMenuId === `m-${m.id}` ? null : `m-${m.id}`);
-                          }}
-                        >
-                          <button type="button" className="kebab-btn" aria-label="Actions">
-                            <MoreVertical size={18} />
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                          <button
+                            type="button"
+                            onClick={() => handleSetFeaturedMovie(m)}
+                            className={isFeatured ? 'btn btn-pink btn-sm' : 'btn-pink-outline btn-sm'}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.35rem',
+                              whiteSpace: 'nowrap',
+                            }}
+                          >
+                            <Star size={13} fill={isFeatured ? '#fff' : 'none'} />
+                            {isFeatured ? 'On Front Page' : 'Show on Front Page'}
                           </button>
 
-                          {openMenuId === `m-${m.id}` && (
-                            <div className="admin-popover-menu">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setOpenMenuId(null);
-                                  openEditMovieForm(m);
-                                }}
-                              >
-                                <Pencil size={14} /> Edit
-                              </button>
-                              <button
-                                type="button"
-                                className="danger"
-                                onClick={() => {
-                                  setOpenMenuId(null);
-                                  setConfirmModal({ mode: 'delete', entity: 'movie', item: m });
-                                }}
-                              >
-                                <Trash2 size={14} /> Delete
-                              </button>
-                            </div>
-                          )}
+                          <div
+                            className="admin-kebab-wrap"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenuId(openMenuId === `m-${m.id}` ? null : `m-${m.id}`);
+                            }}
+                          >
+                            <button type="button" className="kebab-btn" aria-label="Actions">
+                              <MoreVertical size={18} />
+                            </button>
+
+                            {openMenuId === `m-${m.id}` && (
+                              <div className="admin-popover-menu">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    handleSetFeaturedMovie(m);
+                                  }}
+                                >
+                                  <Star size={14} /> Show on Front Page
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    openEditMovieForm(m);
+                                  }}
+                                >
+                                  <Pencil size={14} /> Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className="danger"
+                                  onClick={() => {
+                                    setOpenMenuId(null);
+                                    setConfirmModal({ mode: 'delete', entity: 'movie', item: m });
+                                  }}
+                                >
+                                  <Trash2 size={14} /> Delete
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
                     );

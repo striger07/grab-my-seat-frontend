@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import {
   Film,
   Ticket,
@@ -18,8 +18,11 @@ export default function MyBookings({ defaultTab = 'history' }) {
   const auth = useAuth();
   const { user, logout } = auth;
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState(defaultTab);
+  const tabParam = searchParams.get('tab');
+  const activeTab = tabParam === 'profile' ? 'profile' : defaultTab;
+
   const [bookings, setBookings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedTicket, setSelectedTicket] = useState(null);
@@ -53,10 +56,6 @@ export default function MyBookings({ defaultTab = 'history' }) {
       if (bannerTimerRef.current) clearTimeout(bannerTimerRef.current);
     };
   }, []);
-
-  useEffect(() => {
-    setActiveTab(defaultTab);
-  }, [defaultTab]);
 
   useEffect(() => {
     if (user) {
@@ -361,244 +360,243 @@ export default function MyBookings({ defaultTab = 'history' }) {
     );
   };
 
+  const selectedTicketId = selectedTicket
+    ? selectedTicket.booking_id || selectedTicket.id
+    : null;
+  const selectedTicketPoster = selectedTicket
+    ? selectedTicket.poster_url || selectedTicket.movie?.poster_url || ''
+    : '';
+  const selectedTicketMovieTitle = selectedTicket
+    ? selectedTicket.movie_title ||
+      selectedTicket.showtime?.movie_title ||
+      selectedTicket.movie?.title ||
+      'Movie'
+    : 'Movie';
+
   return (
-    <div>
-      {/* Sub-Header Tabs: Profile | History */}
-      <div className="subnav-tabs">
-        <div className="subnav-tabs-inner">
-          <button
-            type="button"
-            className={`subnav-tab-btn ${activeTab === 'profile' ? 'active' : ''}`}
-            onClick={() => setActiveTab('profile')}
-          >
-            Profile
-          </button>
-          <button
-            type="button"
-            className={`subnav-tab-btn ${activeTab === 'history' ? 'active' : ''}`}
-            onClick={() => setActiveTab('history')}
-          >
-            History
-          </button>
-        </div>
+    <div className="container" style={{ paddingTop: '1.5rem' }}>
+      <div className="breadcrumb" style={{ maxWidth: '860px', margin: '0 auto 1.25rem' }}>
+        <Link to="/">Home</Link>
+        <span>/</span>
+        <span className="current">
+          {activeTab === 'profile' ? 'My Profile' : 'My Bookings'}
+        </span>
       </div>
 
-      <div className="container">
-        {banner.text && (
-          <div
-            className="error-banner"
-            style={
-              banner.type === 'success'
-                ? {
-                    backgroundColor: '#ecfdf5',
-                    borderColor: '#6ee7b7',
-                    color: '#065f46',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    maxWidth: '860px',
-                    margin: '0 auto 1rem',
-                  }
-                : {
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    maxWidth: '860px',
-                    margin: '0 auto 1rem',
-                  }
-            }
-          >
-            {banner.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
-            <span>{banner.text}</span>
-          </div>
-        )}
+      {banner.text && (
+        <div
+          className="error-banner"
+          style={
+            banner.type === 'success'
+              ? {
+                  backgroundColor: '#ecfdf5',
+                  borderColor: '#6ee7b7',
+                  color: '#065f46',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  maxWidth: '860px',
+                  margin: '0 auto 1rem',
+                }
+              : {
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.5rem',
+                  maxWidth: '860px',
+                  margin: '0 auto 1rem',
+                }
+          }
+        >
+          {banner.type === 'success' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+          <span>{banner.text}</span>
+        </div>
+      )}
 
-        {activeTab === 'profile' ? (
-          <div className="profile-banner-card">
-            <div className="profile-gradient-top">
-              <div className="profile-avatar-circle">
-                {avatarUrl && !avatarBroken ? (
-                  <img
-                    src={avatarUrl}
-                    alt={fullName || user.full_name}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                    onError={() => setAvatarBroken(true)}
-                  />
-                ) : (
-                  (fullName || user.full_name || 'U').slice(0, 1).toUpperCase()
-                )}
-              </div>
-              <div>
-                <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>
-                  Hi, {fullName || user.full_name}
-                </h2>
-                <p style={{ fontSize: '0.8rem', opacity: 0.9 }}>
-                  Signed in via {user.auth_provider || 'email'}
-                </p>
+      {activeTab === 'profile' ? (
+        <div className="profile-banner-card">
+          <div className="profile-gradient-top">
+            <div className="profile-avatar-circle">
+              {avatarUrl && !avatarBroken ? (
+                <img
+                  src={avatarUrl}
+                  alt={fullName || user.full_name}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  onError={() => setAvatarBroken(true)}
+                />
+              ) : (
+                (fullName || user.full_name || 'U').slice(0, 1).toUpperCase()
+              )}
+            </div>
+            <div>
+              <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>
+                Hi, {fullName || user.full_name}
+              </h2>
+              <p style={{ fontSize: '0.8rem', opacity: 0.9 }}>
+                Signed in via {user.auth_provider || 'email'}
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveProfile} style={{ padding: '1.75rem 2.25rem' }}>
+            <h3 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '1.25rem' }}>
+              Personal Details
+            </h3>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '160px 1fr',
+                gap: '1rem',
+                alignItems: 'center',
+                marginBottom: '1rem',
+              }}
+            >
+              <label
+                htmlFor="profile-fullname"
+                style={{ fontSize: '0.85rem', color: '#4b5563', fontWeight: 500 }}
+              >
+                Full Name
+              </label>
+              <input
+                id="profile-fullname"
+                type="text"
+                className="input"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+              />
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '160px 1fr',
+                gap: '1rem',
+                alignItems: 'center',
+                marginBottom: '1rem',
+              }}
+            >
+              <label
+                htmlFor="profile-avatar"
+                style={{ fontSize: '0.85rem', color: '#4b5563', fontWeight: 500 }}
+              >
+                Avatar URL
+              </label>
+              <input
+                id="profile-avatar"
+                type="url"
+                className="input"
+                placeholder="https://example.com/avatar.jpg"
+                value={avatarUrl}
+                onChange={(e) => {
+                  setAvatarUrl(e.target.value);
+                  setAvatarBroken(false);
+                }}
+              />
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '160px 1fr',
+                gap: '1rem',
+                alignItems: 'center',
+                marginBottom: '1rem',
+              }}
+            >
+              <span style={{ fontSize: '0.85rem', color: '#4b5563', fontWeight: 500 }}>
+                Email Address
+              </span>
+              <div
+                style={{
+                  padding: '0.65rem 0.85rem',
+                  borderRadius: '8px',
+                  backgroundColor: '#fef9c3',
+                  border: '1px solid #fde047',
+                  fontSize: '0.88rem',
+                  fontWeight: 600,
+                  color: '#111827',
+                }}
+              >
+                {user.email}
               </div>
             </div>
 
-            <form onSubmit={handleSaveProfile} style={{ padding: '1.75rem 2.25rem' }}>
-              <h3 style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: '1.25rem' }}>
-                Personal Details
-              </h3>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '160px 1fr',
+                gap: '1rem',
+                alignItems: 'center',
+                marginBottom: '1.5rem',
+              }}
+            >
+              <span style={{ fontSize: '0.85rem', color: '#4b5563', fontWeight: 500 }}>
+                Account Role
+              </span>
+              <span style={{ fontSize: '0.85rem', fontWeight: 600, textTransform: 'capitalize' }}>
+                {user.role || 'user'}
+              </span>
+            </div>
 
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '160px 1fr',
-                  gap: '1rem',
-                  alignItems: 'center',
-                  marginBottom: '1rem',
-                }}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
+              <button
+                type="button"
+                className="btn btn-outline"
+                style={{ borderColor: '#fca5a5', color: '#dc2626' }}
+                onClick={handleLogout}
               >
-                <label
-                  htmlFor="profile-fullname"
-                  style={{ fontSize: '0.85rem', color: '#4b5563', fontWeight: 500 }}
-                >
-                  Full Name
-                </label>
-                <input
-                  id="profile-fullname"
-                  type="text"
-                  className="input"
-                  required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                />
-              </div>
+                <LogOut size={15} /> Log out
+              </button>
 
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '160px 1fr',
-                  gap: '1rem',
-                  alignItems: 'center',
-                  marginBottom: '1rem',
-                }}
-              >
-                <label
-                  htmlFor="profile-avatar"
-                  style={{ fontSize: '0.85rem', color: '#4b5563', fontWeight: 500 }}
-                >
-                  Avatar URL
-                </label>
-                <input
-                  id="profile-avatar"
-                  type="url"
-                  className="input"
-                  placeholder="https://example.com/avatar.jpg"
-                  value={avatarUrl}
-                  onChange={(e) => {
-                    setAvatarUrl(e.target.value);
-                    setAvatarBroken(false);
-                  }}
-                />
-              </div>
-
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '160px 1fr',
-                  gap: '1rem',
-                  alignItems: 'center',
-                  marginBottom: '1rem',
-                }}
-              >
-                <span style={{ fontSize: '0.85rem', color: '#4b5563', fontWeight: 500 }}>
-                  Email Address
-                </span>
-                <div
-                  style={{
-                    padding: '0.65rem 0.85rem',
-                    borderRadius: '8px',
-                    backgroundColor: '#fef9c3',
-                    border: '1px solid #fde047',
-                    fontSize: '0.88rem',
-                    fontWeight: 600,
-                    color: '#111827',
-                  }}
-                >
-                  {user.email}
-                </div>
-              </div>
-
-              <div
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '160px 1fr',
-                  gap: '1rem',
-                  alignItems: 'center',
-                  marginBottom: '1.5rem',
-                }}
-              >
-                <span style={{ fontSize: '0.85rem', color: '#4b5563', fontWeight: 500 }}>
-                  Account Role
-                </span>
-                <span style={{ fontSize: '0.85rem', fontWeight: 600, textTransform: 'capitalize' }}>
-                  {user.role || 'user'}
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.75rem' }}>
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  style={{ borderColor: '#fca5a5', color: '#dc2626' }}
-                  onClick={handleLogout}
-                >
-                  <LogOut size={15} /> Log out
-                </button>
-
-                <button type="submit" className="btn btn-pink" disabled={savingProfile}>
-                  <Save size={15} /> {savingProfile ? 'Saving...' : 'Save Changes'}
-                </button>
-              </div>
-            </form>
-          </div>
-        ) : (
-          <div style={{ maxWidth: '860px', margin: '0 auto' }}>
-            {loading ? (
-              <p style={{ color: '#6b7280', textAlign: 'center', padding: '2rem' }}>
-                Loading your bookings...
+              <button type="submit" className="btn btn-pink" disabled={savingProfile}>
+                <Save size={15} /> {savingProfile ? 'Saving...' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : (
+        <div style={{ maxWidth: '860px', margin: '0 auto' }}>
+          {loading ? (
+            <p style={{ color: '#6b7280', textAlign: 'center', padding: '2rem' }}>
+              Loading your bookings...
+            </p>
+          ) : bookings.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '4rem 1rem' }}>
+              <Ticket size={46} color="#e93578" style={{ margin: '0 auto 0.75rem' }} />
+              <h2 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '0.4rem' }}>
+                You have no booking history !
+              </h2>
+              <p style={{ fontSize: '0.86rem', color: '#6b7280', marginBottom: '1.25rem' }}>
+                Explore movies and reserve your favorite seats today.
               </p>
-            ) : bookings.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '4rem 1rem' }}>
-                <Ticket size={46} color="#e93578" style={{ margin: '0 auto 0.75rem' }} />
-                <h2 style={{ fontSize: '1.15rem', fontWeight: 700, marginBottom: '0.4rem' }}>
-                  You have no booking history !
-                </h2>
-                <p style={{ fontSize: '0.86rem', color: '#6b7280', marginBottom: '1.25rem' }}>
-                  Explore movies and reserve your favorite seats today.
-                </p>
-                <Link to="/movies" className="btn btn-pink">
-                  Browse Movies
-                </Link>
-              </div>
-            ) : (
-              <>
-                {upcomingBookings.length > 0 && (
-                  <section style={{ marginBottom: '2rem' }}>
-                    <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '0.85rem' }}>
-                      Upcoming movies
-                    </h2>
-                    {upcomingBookings.map((b) => renderBookingRow(b, true))}
-                  </section>
-                )}
+              <Link to="/movies" className="btn btn-pink">
+                Browse Movies
+              </Link>
+            </div>
+          ) : (
+            <>
+              {upcomingBookings.length > 0 && (
+                <section style={{ marginBottom: '2rem' }}>
+                  <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '0.85rem' }}>
+                    Upcoming movies
+                  </h2>
+                  {upcomingBookings.map((b) => renderBookingRow(b, true))}
+                </section>
+              )}
 
-                {pastBookings.length > 0 && (
-                  <section>
-                    <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '0.85rem' }}>
-                      Past movies
-                    </h2>
-                    {pastBookings.map((b) => renderBookingRow(b, false))}
-                  </section>
-                )}
-              </>
-            )}
-          </div>
-        )}
-      </div>
+              {pastBookings.length > 0 && (
+                <section>
+                  <h2 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '0.85rem' }}>
+                    Past movies
+                  </h2>
+                  {pastBookings.map((b) => renderBookingRow(b, false))}
+                </section>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       {/* Custom Cancel Booking Confirmation Modal */}
       {bookingToCancel && (
@@ -670,7 +668,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
         </div>
       )}
 
-      {/* Perforated Cinema Ticket Modal */}
+      {/* Perforated Cinema Ticket Modal: Details + Time on Left, Whole Movie Poster on Right */}
       {selectedTicket && (
         <div className="modal-backdrop" onClick={() => setSelectedTicket(null)}>
           <div className="cinema-ticket-modal" onClick={(e) => e.stopPropagation()}>
@@ -697,7 +695,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
                   letterSpacing: '1px',
                   padding: '0.35rem 1rem',
                   borderRadius: '4px',
-                  marginBottom: '1rem',
+                  marginBottom: '0.9rem',
                 }}
               >
                 CINEMA TICKET
@@ -705,7 +703,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
 
               <div className="summary-row" style={{ fontSize: '0.78rem' }}>
                 <span>THEATRE / SCREEN:</span>
-                <strong style={{ color: '#111827' }}>
+                <strong style={{ color: '#111827', textAlign: 'right' }}>
                   {[
                     selectedTicket.theater_name,
                     selectedTicket.city_name || selectedTicket.city,
@@ -726,7 +724,19 @@ export default function MyBookings({ defaultTab = 'history' }) {
                 </strong>
               </div>
 
-              <div className="summary-row" style={{ fontSize: '0.78rem', marginBottom: '0.85rem' }}>
+              <div className="summary-row" style={{ fontSize: '0.78rem' }}>
+                <span>TIME:</span>
+                <strong style={{ color: '#111827' }}>
+                  {selectedTicket.start_time
+                    ? new Date(selectedTicket.start_time).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })
+                    : '-'}
+                </strong>
+              </div>
+
+              <div className="summary-row" style={{ fontSize: '0.78rem', marginBottom: '0.8rem' }}>
                 <span>PRICE:</span>
                 <strong style={{ color: '#111827' }}>
                   Rs.{Number(selectedTicket.total_amount || 0).toFixed(2)}
@@ -741,46 +751,81 @@ export default function MyBookings({ defaultTab = 'history' }) {
                   marginBottom: '0.2rem',
                 }}
               >
-                {selectedTicket.movie_title || selectedTicket.showtime?.movie_title || 'Movie'}
+                {selectedTicketMovieTitle}
               </div>
               <div style={{ fontSize: '0.72rem', color: '#9ca3af' }}>
                 NO.: {selectedTicket.payment_ref || selectedTicket.booking_id || selectedTicket.id}
               </div>
             </div>
 
-            <div className="ticket-stub-col">
-              <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#374151' }}>
-                {selectedTicket.format || '2D'} • {selectedTicket.language || 'Hindi'}
-              </div>
-              <div style={{ fontSize: '0.74rem', color: '#6b7280', marginTop: '0.2rem' }}>
-                {[selectedTicket.theater_name || 'Cinema', selectedTicket.city_name || selectedTicket.city]
-                  .filter(Boolean)
-                  .join(', ')}
-              </div>
+            {/* Right Stub: Whole Movie Poster */}
+            <div
+              className="ticket-stub-col"
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '0.85rem',
+              }}
+            >
               <div
                 style={{
-                  fontSize: '0.76rem',
-                  fontWeight: 700,
-                  color: '#111827',
-                  marginTop: '0.15rem',
+                  width: '126px',
+                  height: '182px',
+                  borderRadius: '10px',
+                  overflow: 'hidden',
+                  border: '1px solid #e5e7eb',
+                  backgroundColor: '#111827',
+                  boxShadow: '0 6px 16px rgba(17, 24, 39, 0.14)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
                 }}
               >
-                SEAT: {formatSeats(selectedTicket)}
+                {selectedTicketPoster && !brokenImages[`ticket-${selectedTicketId}`] ? (
+                  <img
+                    src={selectedTicketPoster}
+                    alt={selectedTicketMovieTitle}
+                    onError={() =>
+                      setBrokenImages((prev) => ({
+                        ...prev,
+                        [`ticket-${selectedTicketId}`]: true,
+                      }))
+                    }
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                      backgroundColor: '#111827',
+                      display: 'block',
+                    }}
+                  />
+                ) : (
+                  <div
+                    style={{
+                      padding: '0.6rem',
+                      textAlign: 'center',
+                      color: '#fff',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                    }}
+                  >
+                    <Film size={26} color="#e93578" />
+                    <span style={{ fontSize: '0.7rem', fontWeight: 700, lineHeight: 1.25 }}>
+                      {selectedTicketMovieTitle}
+                    </span>
+                  </div>
+                )}
               </div>
 
-              <div className="barcode-lines-horizontal" />
-
-              <div style={{ fontSize: '0.68rem', color: '#6b7280' }}>DATE : TIME</div>
-              <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#111827' }}>
-                {selectedTicket.start_time
-                  ? new Date(selectedTicket.start_time).toLocaleString([], {
-                      day: '2-digit',
-                      month: '2-digit',
-                      year: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })
-                  : ''}
+              <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#374151', marginTop: '0.55rem' }}>
+                {selectedTicket.format || '2D'} • {selectedTicket.language || 'Hindi'}
+              </div>
+              <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#e93578', marginTop: '0.1rem' }}>
+                SEAT: {formatSeats(selectedTicket)}
               </div>
             </div>
           </div>

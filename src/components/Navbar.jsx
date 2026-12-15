@@ -1,6 +1,17 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Armchair, ChevronDown, User, Building2, X, Ticket, ShieldCheck, LogOut, Search } from 'lucide-react';
+import {
+  Armchair,
+  ChevronDown,
+  User,
+  UserCircle,
+  Building2,
+  X,
+  Ticket,
+  ShieldCheck,
+  LogOut,
+  Search,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCity } from '../context/CityContext';
 import AuthModal from './AuthModal';
@@ -139,6 +150,21 @@ export default function Navbar() {
                       zIndex: 60,
                     }}
                   >
+                    <Link
+                      to="/bookings?tab=profile"
+                      onClick={() => setMenuOpen(false)}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        padding: '0.55rem 0.75rem',
+                        borderRadius: '7px',
+                        fontSize: '0.86rem',
+                      }}
+                    >
+                      <UserCircle size={15} /> My Profile
+                    </Link>
+
                     <Link
                       to="/bookings"
                       onClick={() => setMenuOpen(false)}

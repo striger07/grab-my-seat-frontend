@@ -1,9 +1,28 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useParams, useLocation, useNavigate, Link } from 'react-router-dom';
-import { Clock, Info, X, CheckCircle2, Ticket, ArrowLeft, ShieldAlert } from 'lucide-react';
+import { Clock, Info, X, CheckCircle2, Ticket, ArrowLeft, ShieldAlert, Film } from 'lucide-react';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import { useCity } from '../context/CityContext';
+
+const CARD_NETWORK_OPTIONS = [
+  { label: 'VISA', sampleNumber: '4111 1111 1111 1111' },
+  { label: 'RuPay', sampleNumber: '6070 9300 0000 0004' },
+  { label: 'Mastercard', sampleNumber: '5500 0000 0000 0004' },
+];
+
+const NETBANKING_QUICK_OPTIONS = [
+  { label: 'Union Bank', bankValue: 'Union Bank of India' },
+  { label: 'Bank of Baroda', bankValue: 'Bank of Baroda' },
+  { label: 'SBI', bankValue: 'State Bank of India' },
+];
+
+const UPI_APP_OPTIONS = [
+  { label: 'Paytm', handle: 'demo.user@paytm' },
+  { label: 'BHIM', handle: 'demo.user@upi' },
+  { label: 'PhonePe', handle: 'demo.user@ybl' },
+  { label: 'GPay', handle: 'demo.user@okaxis' },
+];
 
 export default function Checkout() {
   const { bookingId } = useParams();
@@ -16,6 +35,7 @@ export default function Checkout() {
   const [booking, setBooking] = useState(navState.booking || null);
   const [showtime] = useState(navState.showtime || null);
   const [selectedSeats] = useState(navState.selectedSeats || []);
+  const [fetchedPosterUrl, setFetchedPosterUrl] = useState('');
 
   // Cancel Transaction modal state
   const [showCancelModal, setShowCancelModal] = useState(false);
@@ -28,15 +48,18 @@ export default function Checkout() {
   // Payment modal state ('CARD' | 'NETBANKING' | 'UPI')
   const [payModalOpen, setPayModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('CARD');
+  const [selectedCardNetwork, setSelectedCardNetwork] = useState('VISA');
   const [cardName, setCardName] = useState(user?.full_name || '');
   const [cardNumber, setCardNumber] = useState('');
   const [cardExpiry, setCardExpiry] = useState('');
   const [cardCvv, setCardCvv] = useState('');
   const [selectedBank, setSelectedBank] = useState('State Bank of India');
+  const [selectedUpiApp, setSelectedUpiApp] = useState('GPay');
   const [upiId, setUpiId] = useState('');
 
   const [confirming, setConfirming] = useState(false);
   const [confirmedData, setConfirmedData] = useState(null);
+  const [posterBroken, setPosterBroken] = useState(false);
   const confirmedRef = useRef(false);
   const [error, setError] = useState('');
 
@@ -55,6 +78,30 @@ export default function Checkout() {
       localStorage.setItem(storageKey, resolvedShowtimeId);
     }
   }, [storageKey, resolvedShowtimeId]);
+
+  // Fetch movie poster URL if not already present in navigation state
+  useEffect(() => {
+    const existingPoster =
+      showtime?.poster_url ||
+      showtime?.movie_poster ||
+      booking?.poster_url ||
+      navState.posterUrl ||
+      '';
+    if (existingPoster) return;
+
+    const movieId = showtime?.movie_id || booking?.movie_id || navState.movieId;
+    if (!movieId) return;
+
+    api
+      .get(`/movies/${movieId}`)
+      .then((res) => {
+        const m = res.data?.movie || res.data || {};
+        if (m.poster_url) {
+          setFetchedPosterUrl(m.poster_url);
+        }
+      })
+      .catch(() => {});
+  }, [showtime, booking, navState.posterUrl, navState.movieId]);
 
   const initialSeconds = useMemo(() => {
     const expiryRaw = navState.lockedUntil || navState.booking?.locked_until;
@@ -297,14 +344,42 @@ export default function Checkout() {
     }
   };
 
+  const handleSelectCardNetwork = (networkOpt) => {
+    setSelectedCardNetwork(networkOpt.label);
+    setCardNumber(networkOpt.sampleNumber);
+    if (!cardName.trim()) {
+      setCardName(user?.full_name || 'Test User');
+    }
+    if (!cardExpiry) {
+      setCardExpiry('12/29');
+    }
+    if (!cardCvv) {
+      setCardCvv('123');
+    }
+  };
+
+  const handleSelectNetbankingOption = (bankOpt) => {
+    setSelectedBank(bankOpt.bankValue);
+  };
+
+  const handleSelectUpiApp = (upiOpt) => {
+    setSelectedUpiApp(upiOpt.label);
+    setUpiId(upiOpt.handle);
+  };
+
   const fillDemoDetails = () => {
     if (activeTab === 'CARD') {
+      const matchedNet =
+        CARD_NETWORK_OPTIONS.find((n) => n.label === selectedCardNetwork) ||
+        CARD_NETWORK_OPTIONS[0];
       setCardName(user?.full_name || 'Test User');
-      setCardNumber('4111 1111 1111 1111');
+      setCardNumber(matchedNet.sampleNumber);
       setCardExpiry('12/29');
       setCardCvv('123');
     } else if (activeTab === 'UPI') {
-      setUpiId('demo.user@okaxis');
+      const matchedUpi =
+        UPI_APP_OPTIONS.find((u) => u.label === selectedUpiApp) || UPI_APP_OPTIONS[3];
+      setUpiId(matchedUpi.handle);
     }
   };
 
@@ -326,10 +401,17 @@ export default function Checkout() {
     setConfirming(true);
     setError('');
 
+    const subMethodTag =
+      activeTab === 'CARD'
+        ? selectedCardNetwork
+        : activeTab === 'NETBANKING'
+        ? selectedBank
+        : selectedUpiApp;
+
     const paymentRef = `GMS-${Date.now().toString().slice(-8)}`;
     const payload = {
       booking_id: bookingId,
-      payment_method: activeTab,
+      payment_method: `${activeTab} (${subMethodTag})`,
       payment_ref: paymentRef,
     };
 
@@ -346,7 +428,7 @@ export default function Checkout() {
       setPayModalOpen(false);
       setConfirmedData({
         id: result.id || bookingId,
-        payment_method: result.payment_method || activeTab,
+        payment_method: result.payment_method || `${activeTab} • ${subMethodTag}`,
         payment_ref: result.payment_ref || paymentRef,
         total_amount: result.total_amount ?? totalAmount,
       });
@@ -361,54 +443,201 @@ export default function Checkout() {
     }
   };
 
+  const getMethodPillStyle = (isSelected) => ({
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: '0.35rem 0.75rem',
+    borderRadius: '6px',
+    border: isSelected ? '1.5px solid #e93578' : '1px solid #d1d5db',
+    backgroundColor: isSelected ? '#fdf2f8' : '#ffffff',
+    color: isSelected ? '#e93578' : '#374151',
+    fontSize: '0.76rem',
+    fontWeight: isSelected ? 700 : 600,
+    cursor: 'pointer',
+    pointerEvents: 'auto',
+    transition: 'all 0.15s ease',
+  });
+
   if (confirmedData) {
+    const movieTitle = showtime?.movie_title || booking?.movie_title || 'Movie Ticket';
+    const moviePosterUrl =
+      showtime?.poster_url ||
+      showtime?.movie_poster ||
+      booking?.poster_url ||
+      navState.posterUrl ||
+      fetchedPosterUrl ||
+      '';
+    const theaterLabel = showtime?.theater_name || booking?.theater_name || 'Cinema Hall';
+    const cityLabel = showtime?.city_name || booking?.city_name || selectedCity?.name || '';
+    const screenLabel = showtime?.screen_name || booking?.screen_name || 'Screen 1';
+    const startTimeRaw = showtime?.start_time || booking?.start_time;
+    const seatCodes =
+      selectedSeats.length > 0
+        ? selectedSeats.map((s) => `${s.rowLabel}${s.seatNumber}`).join(', ')
+        : booking?.seats || 'Reserved';
+    const formattedDate = startTimeRaw
+      ? new Date(startTimeRaw).toLocaleDateString('en-GB')
+      : '-';
+    const formattedTime = startTimeRaw
+      ? new Date(startTimeRaw).toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        })
+      : '-';
+
     return (
-      <div className="container">
-        <div className="ticket-success-box">
-          <CheckCircle2 size={52} color="#16a34a" style={{ margin: '0 auto 0.75rem' }} />
-          <h1 style={{ fontSize: '1.5rem', fontWeight: 800, marginBottom: '0.25rem' }}>
+      <div className="container" style={{ paddingTop: '2rem', paddingBottom: '3rem' }}>
+        <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
+          <CheckCircle2 size={46} color="#16a34a" style={{ margin: '0 auto 0.5rem' }} />
+          <h1 style={{ fontSize: '1.45rem', fontWeight: 800, marginBottom: '0.2rem' }}>
             Booking Confirmed!
           </h1>
-          <p style={{ fontSize: '0.84rem', color: '#6b7280', marginBottom: '1.35rem' }}>
+          <p style={{ fontSize: '0.84rem', color: '#6b7280' }}>
             Your seats are booked for {user?.email}.
           </p>
+        </div>
 
-          <div className="summary-box" style={{ textAlign: 'left', backgroundColor: '#f8f9fa' }}>
-            <div style={{ fontWeight: 800, fontSize: '1.05rem', marginBottom: '0.2rem' }}>
-              {showtime?.movie_title || 'Movie Ticket'}
-            </div>
-            <div style={{ fontSize: '0.78rem', color: '#6b7280', marginBottom: '0.75rem' }}>
-              {[showtime?.theater_name, showtime?.screen_name].filter(Boolean).join(' • ')}
+        {/* Perforated Cinema Ticket: Details + Time on Left, Whole Movie Poster on Right */}
+        <div
+          className="cinema-ticket-modal"
+          style={{ margin: '0 auto 1.75rem', boxShadow: '0 14px 34px rgba(17, 24, 39, 0.1)' }}
+        >
+          <div className="ticket-barcode-left">
+            <div className="barcode-lines-vertical" />
+          </div>
+
+          <div className="ticket-main-col">
+            <div
+              style={{
+                display: 'inline-block',
+                backgroundColor: '#e93578',
+                color: '#ffffff',
+                fontWeight: 800,
+                fontSize: '0.9rem',
+                letterSpacing: '1px',
+                padding: '0.35rem 1rem',
+                borderRadius: '4px',
+                marginBottom: '0.9rem',
+              }}
+            >
+              CINEMA TICKET
             </div>
 
-            {selectedSeats.length > 0 && (
-              <div style={{ fontSize: '0.82rem', fontWeight: 600, color: '#e93578', marginBottom: '0.75rem' }}>
-                Seats: {selectedSeats.map((s) => `${s.rowLabel}${s.seatNumber}`).join(', ')}
-              </div>
-            )}
+            <div className="summary-row" style={{ fontSize: '0.78rem' }}>
+              <span>THEATRE / SCREEN:</span>
+              <strong style={{ color: '#111827', textAlign: 'right' }}>
+                {[theaterLabel, cityLabel, screenLabel].filter(Boolean).join(', ')} - SEAT:{' '}
+                {seatCodes}
+              </strong>
+            </div>
 
-            <div className="summary-row">
-              <span>Booking ID</span>
-              <strong style={{ color: '#111827', fontSize: '0.75rem' }}>{confirmedData.id}</strong>
+            <div className="summary-row" style={{ fontSize: '0.78rem' }}>
+              <span>DATE:</span>
+              <strong style={{ color: '#111827' }}>{formattedDate}</strong>
             </div>
-            <div className="summary-row">
-              <span>Payment Ref ({confirmedData.payment_method})</span>
-              <strong style={{ color: '#111827' }}>{confirmedData.payment_ref}</strong>
+
+            <div className="summary-row" style={{ fontSize: '0.78rem' }}>
+              <span>TIME:</span>
+              <strong style={{ color: '#111827' }}>{formattedTime}</strong>
             </div>
-            <div className="summary-total">
-              <span>Total Paid</span>
-              <span style={{ color: '#16a34a' }}>Rs.{Number(confirmedData.total_amount).toFixed(2)}</span>
+
+            <div className="summary-row" style={{ fontSize: '0.78rem', marginBottom: '0.8rem' }}>
+              <span>PRICE:</span>
+              <strong style={{ color: '#111827' }}>
+                Rs.{Number(confirmedData.total_amount).toFixed(2)}
+              </strong>
+            </div>
+
+            <div
+              style={{
+                fontSize: '1.25rem',
+                fontWeight: 800,
+                color: '#e93578',
+                marginBottom: '0.2rem',
+              }}
+            >
+              {movieTitle}
+            </div>
+            <div style={{ fontSize: '0.72rem', color: '#9ca3af' }}>
+              NO.: {confirmedData.payment_ref} ({confirmedData.payment_method})
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center' }}>
-            <Link to="/bookings" className="btn btn-pink">
-              <Ticket size={16} /> View Ticket History
-            </Link>
-            <Link to="/" className="btn btn-outline">
-              Back to Home
-            </Link>
+          {/* Right Stub: Whole Movie Poster */}
+          <div
+            className="ticket-stub-col"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '0.85rem',
+            }}
+          >
+            <div
+              style={{
+                width: '126px',
+                height: '182px',
+                borderRadius: '10px',
+                overflow: 'hidden',
+                border: '1px solid #e5e7eb',
+                backgroundColor: '#111827',
+                boxShadow: '0 6px 16px rgba(17, 24, 39, 0.14)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              {moviePosterUrl && !posterBroken ? (
+                <img
+                  src={moviePosterUrl}
+                  alt={movieTitle}
+                  onError={() => setPosterBroken(true)}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'contain',
+                    backgroundColor: '#111827',
+                    display: 'block',
+                  }}
+                />
+              ) : (
+                <div
+                  style={{
+                    padding: '0.6rem',
+                    textAlign: 'center',
+                    color: '#fff',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    gap: '0.35rem',
+                  }}
+                >
+                  <Film size={26} color="#e93578" />
+                  <span style={{ fontSize: '0.7rem', fontWeight: 700, lineHeight: 1.25 }}>
+                    {movieTitle}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#374151', marginTop: '0.55rem' }}>
+              {showtime?.format || '2D'} • {showtime?.language || 'Hindi'}
+            </div>
+            <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#e93578', marginTop: '0.1rem' }}>
+              SEAT: {seatCodes}
+            </div>
           </div>
+        </div>
+
+        <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center' }}>
+          <Link to="/bookings" className="btn btn-pink">
+            <Ticket size={16} /> View Ticket History
+          </Link>
+          <Link to="/" className="btn btn-outline">
+            Back to Home
+          </Link>
         </div>
       </div>
     );
@@ -726,10 +955,31 @@ export default function Checkout() {
                     <div style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.45rem' }}>
                       Test Debit/Credit Card (Sandbox)
                     </div>
-                    <div className="method-badges">
-                      <span className="method-pill">VISA</span>
-                      <span className="method-pill">RuPay</span>
-                      <span className="method-pill">Mastercard</span>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: '0.45rem',
+                        marginBottom: '0.85rem',
+                      }}
+                    >
+                      {CARD_NETWORK_OPTIONS.map((net) => {
+                        const isSelected = selectedCardNetwork === net.label;
+                        return (
+                          <button
+                            key={net.label}
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleSelectCardNetwork(net);
+                            }}
+                            style={getMethodPillStyle(isSelected)}
+                          >
+                            {net.label}
+                          </button>
+                        );
+                      })}
                     </div>
 
                     <div style={{ marginBottom: '0.65rem' }}>
@@ -749,7 +999,7 @@ export default function Checkout() {
 
                     <div style={{ marginBottom: '0.65rem' }}>
                       <label style={{ display: 'block', fontSize: '0.75rem', marginBottom: '0.25rem' }}>
-                        Test Card Number
+                        Test Card Number ({selectedCardNetwork})
                       </label>
                       <input
                         type="text"
@@ -821,10 +1071,31 @@ export default function Checkout() {
                     <div style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.45rem' }}>
                       Simulated Netbanking
                     </div>
-                    <div className="method-badges">
-                      <span className="method-pill">Union Bank</span>
-                      <span className="method-pill">Bank of Baroda</span>
-                      <span className="method-pill">SBI</span>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: '0.45rem',
+                        marginBottom: '0.85rem',
+                      }}
+                    >
+                      {NETBANKING_QUICK_OPTIONS.map((bankOpt) => {
+                        const isSelected = selectedBank === bankOpt.bankValue;
+                        return (
+                          <button
+                            key={bankOpt.label}
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleSelectNetbankingOption(bankOpt);
+                            }}
+                            style={getMethodPillStyle(isSelected)}
+                          >
+                            {bankOpt.label}
+                          </button>
+                        );
+                      })}
                     </div>
 
                     <div style={{ marginBottom: '1.25rem' }}>
@@ -851,16 +1122,36 @@ export default function Checkout() {
                     <div style={{ fontSize: '0.8rem', fontWeight: 700, marginBottom: '0.45rem' }}>
                       Test UPI ID (Sandbox)
                     </div>
-                    <div className="method-badges">
-                      <span className="method-pill">Paytm</span>
-                      <span className="method-pill">BHIM</span>
-                      <span className="method-pill">PhonePe</span>
-                      <span className="method-pill">GPay</span>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: '0.45rem',
+                        marginBottom: '0.85rem',
+                      }}
+                    >
+                      {UPI_APP_OPTIONS.map((upiOpt) => {
+                        const isSelected = selectedUpiApp === upiOpt.label;
+                        return (
+                          <button
+                            key={upiOpt.label}
+                            type="button"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              handleSelectUpiApp(upiOpt);
+                            }}
+                            style={getMethodPillStyle(isSelected)}
+                          >
+                            {upiOpt.label}
+                          </button>
+                        );
+                      })}
                     </div>
 
                     <div style={{ marginBottom: '1.25rem' }}>
                       <label style={{ display: 'block', fontSize: '0.75rem', marginBottom: '0.25rem' }}>
-                        Demo UPI ID
+                        Demo UPI ID ({selectedUpiApp})
                       </label>
                       <input
                         type="text"
