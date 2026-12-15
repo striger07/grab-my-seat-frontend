@@ -3,6 +3,7 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { Film, Calendar } from 'lucide-react';
 import api from '../api/axios';
 import { useCity } from '../context/CityContext';
+import SeatCountModal from '../components/SeatCountModal';
 
 export default function TheatreSelection() {
   const { id } = useParams();
@@ -16,6 +17,7 @@ export default function TheatreSelection() {
   const [timeFilter, setTimeFilter] = useState('ALL');
   const [loading, setLoading] = useState(true);
   const [imgBroken, setImgBroken] = useState(false);
+  const [pendingSlot, setPendingSlot] = useState(null);
 
   useEffect(() => {
     setLoading(true);
@@ -95,13 +97,25 @@ export default function TheatreSelection() {
     }));
   }, [showtimes, selectedDate, languageFilter, timeFilter, selectedCity?.name]);
 
+  const handleOpenSeatCountDialog = (theater, slot) => {
+    setPendingSlot({
+      ...slot,
+      movie_id: slot.movie_id || movie?.id || id,
+      movie_title: slot.movie_title || movie?.title || '',
+      poster_url: slot.poster_url || movie?.poster_url || '',
+      certificate: slot.certificate || movie?.certificate || '',
+      theater_name: slot.theater_name || theater.name,
+      city_name: slot.city_name || selectedCity?.name || '',
+    });
+  };
+
   if (loading) {
     return <div className="container" style={{ color: '#6b7280' }}>Loading showtimes...</div>;
   }
 
   return (
     <div className="container">
-      {/* Breadcrumb matching Figma */}
+      {/* Breadcrumb */}
       <div className="breadcrumb">
         <Link to="/">Home</Link>
         <span>/</span>
@@ -239,7 +253,7 @@ export default function TheatreSelection() {
                     key={slot.id}
                     type="button"
                     className="green-slot-btn"
-                    onClick={() => navigate(`/showtimes/${slot.id}/seats`)}
+                    onClick={() => handleOpenSeatCountDialog(theater, slot)}
                     title={`${slot.format || '2D'} • ${slot.language || ''} • ₹${slot.price}`}
                   >
                     {timeText}
@@ -250,6 +264,28 @@ export default function TheatreSelection() {
           </div>
         ))
       )}
+
+      {/* How Many Seats? Dialog (1 to 10 seats) */}
+      <SeatCountModal
+        isOpen={Boolean(pendingSlot)}
+        onClose={() => setPendingSlot(null)}
+        showtime={pendingSlot}
+        initialCount={2}
+        maxSeats={10}
+        onConfirm={(chosenCount, updatedShowtime) => {
+          const targetSt = updatedShowtime || pendingSlot;
+          const targetId = targetSt?.id;
+          setPendingSlot(null);
+          if (targetId) {
+            navigate(`/showtimes/${targetId}/seats`, {
+              state: {
+                showtime: targetSt,
+                seatLimit: chosenCount,
+              },
+            });
+          }
+        }}
+      />
     </div>
   );
 }

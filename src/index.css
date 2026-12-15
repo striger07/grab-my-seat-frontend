@@ -1742,3 +1742,27 @@ button, input, select, textarea {
   grid-template-columns: 1fr 1fr;
   gap: 0.85rem;
 }
+/* Print only the cinema ticket card */
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+
+  #printable-ticket-area,
+  #printable-ticket-area * {
+    visibility: visible !important;
+  }
+
+  #printable-ticket-area {
+    position: fixed !important;
+    left: 50% !important;
+    top: 24px !important;
+    transform: translateX(-50%) !important;
+    width: 370px !important;
+    max-width: 92vw !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+}

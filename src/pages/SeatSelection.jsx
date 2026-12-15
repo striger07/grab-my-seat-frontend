@@ -1,12 +1,14 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
-import { ArrowLeft, Armchair, AlertCircle } from 'lucide-react';
+import { ArrowLeft, Armchair, AlertCircle, Pencil } from 'lucide-react';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import { useCity } from '../context/CityContext';
 import AuthModal from '../components/AuthModal';
+import SeatCountModal from '../components/SeatCountModal';
 
 const TIER_ORDER = ['RECLINER', 'PRIME', 'PREMIUM', 'REGULAR'];
+const MAX_ALLOWED_SEATS = 10;
 
 const normalizeSeats = (payload) => {
   const rawList = Array.isArray(payload)
@@ -43,7 +45,18 @@ export default function SeatSelection() {
   const { user } = useAuth();
   const { selectedCity } = useCity();
 
+  const initialLimitFromNav = Number(location.state?.seatLimit);
+  const hasInitialLimit =
+    Number.isFinite(initialLimitFromNav) &&
+    initialLimitFromNav >= 1 &&
+    initialLimitFromNav <= MAX_ALLOWED_SEATS;
+
   const [showtime, setShowtime] = useState(location.state?.showtime || null);
+  const [seatLimit, setSeatLimit] = useState(hasInitialLimit ? initialLimitFromNav : 2);
+  const [seatCountModalOpen, setSeatCountModalOpen] = useState(!hasInitialLimit);
+  const [limitNotice, setLimitNotice] = useState('');
+  const [remainingSeatsModal, setRemainingSeatsModal] = useState('');
+
   const [seats, setSeats] = useState([]);
   const [selectedIds, setSelectedIds] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -66,7 +79,7 @@ export default function SeatSelection() {
         .then((res) => {
           const payload = res.data || {};
           if (payload.showtime) {
-            setShowtime(payload.showtime);
+            setShowtime((prev) => ({ ...(prev || {}), ...payload.showtime }));
           }
 
           const normalized = normalizeSeats(payload);
@@ -242,16 +255,38 @@ export default function SeatSelection() {
     return new Date(showtime.start_time).getTime() <= Date.now();
   }, [showtime?.start_time]);
 
+  // Hard cap: allow unselecting anytime, block adding beyond seatLimit with inline notice
   const toggleSeat = (seat) => {
     if (isShowtimePassed || seat.status !== 'AVAILABLE') return;
     setError('');
-    setSelectedIds((prev) =>
-      prev.includes(seat.showtimeSeatId)
-        ? prev.filter((sid) => sid !== seat.showtimeSeatId)
-        : prev.length >= 10
-        ? prev
-        : [...prev, seat.showtimeSeatId]
-    );
+
+    const isAlreadySelected = selectedIds.includes(seat.showtimeSeatId);
+    if (isAlreadySelected) {
+      setLimitNotice('');
+      setSelectedIds((prev) => prev.filter((sid) => sid !== seat.showtimeSeatId));
+      return;
+    }
+
+    if (selectedIds.length >= seatLimit) {
+      setLimitNotice(
+        `You can select up to ${seatLimit} seat${seatLimit > 1 ? 's' : ''}. Unselect a seat or click "${seatLimit} Ticket${seatLimit > 1 ? 's' : ''}" at the top right to change count.`
+      );
+      return;
+    }
+
+    setLimitNotice('');
+    setSelectedIds((prev) => [...prev, seat.showtimeSeatId]);
+  };
+
+  const handleUpdateSeatLimit = (newCount, updatedShowtime) => {
+    const clamped = Math.min(MAX_ALLOWED_SEATS, Math.max(1, Number(newCount) || 1));
+    setSeatLimit(clamped);
+    setLimitNotice('');
+    if (updatedShowtime) {
+      setShowtime((prev) => ({ ...(prev || {}), ...updatedShowtime }));
+    }
+    setSelectedIds((prev) => prev.slice(0, clamped));
+    setSeatCountModalOpen(false);
   };
 
   const selectedSeats = useMemo(
@@ -266,6 +301,15 @@ export default function SeatSelection() {
 
   const handleProceed = useCallback(async () => {
     if (isShowtimePassed || selectedIds.length === 0) return;
+
+    // Require user to select all seats matching their chosen seatLimit
+    if (selectedIds.length < seatLimit) {
+      const remaining = seatLimit - selectedIds.length;
+      setRemainingSeatsModal(
+        `Please select the remaining ${remaining} seat${remaining > 1 ? 's' : ''} (you selected ${selectedIds.length} of ${seatLimit}).`
+      );
+      return;
+    }
 
     if (!user) {
       setPendingProceed(true);
@@ -287,6 +331,7 @@ export default function SeatSelection() {
       const bookingId = bookingObj.id || data.booking_id;
 
       navigate(`/checkout/${bookingId}`, {
+        replace: true,
         state: {
           booking: bookingObj,
           showtime,
@@ -317,6 +362,7 @@ export default function SeatSelection() {
   }, [
     isShowtimePassed,
     selectedIds,
+    seatLimit,
     user,
     id,
     navigate,
@@ -349,7 +395,7 @@ export default function SeatSelection() {
 
   return (
     <div className="container">
-      {/* Top Showtime Bar */}
+      {/* Top Showtime Bar with Top-Right "✎ N Tickets" Button */}
       <div className="seat-page-header">
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.85rem' }}>
           <button
@@ -384,8 +430,35 @@ export default function SeatSelection() {
           </div>
         </div>
 
-        <div style={{ fontSize: '0.82rem', color: '#6b7280', fontWeight: 500 }}>
-          {selectedIds.length} / 10 seats selected
+        {/* Top-Right Editable Seat Count Pill */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+          <span style={{ fontSize: '0.8rem', color: '#6b7280', fontWeight: 500 }}>
+            {selectedIds.length} / {seatLimit} selected
+          </span>
+
+          <button
+            type="button"
+            onClick={() => setSeatCountModalOpen(true)}
+            title="Change number of seats"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              padding: '0.45rem 0.9rem',
+              borderRadius: '8px',
+              border: '1.5px solid #e93578',
+              backgroundColor: '#ffffff',
+              color: '#e93578',
+              fontSize: '0.82rem',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            <Pencil size={13} />
+            <span>
+              {seatLimit} Ticket{seatLimit > 1 ? 's' : ''}
+            </span>
+          </button>
         </div>
       </div>
 
@@ -396,6 +469,43 @@ export default function SeatSelection() {
       )}
 
       {error && <div className="error-banner">{error}</div>}
+
+      {limitNotice && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '0.75rem',
+            padding: '0.6rem 0.95rem',
+            marginBottom: '0.9rem',
+            borderRadius: '8px',
+            backgroundColor: '#fdf2f8',
+            border: '1px solid #fbcfe8',
+            color: '#be185d',
+            fontSize: '0.82rem',
+            fontWeight: 600,
+          }}
+        >
+          <span>{limitNotice}</span>
+          <button
+            type="button"
+            onClick={() => setLimitNotice('')}
+            style={{
+              background: 'none',
+              border: 'none',
+              color: '#be185d',
+              fontWeight: 700,
+              cursor: 'pointer',
+              fontSize: '1rem',
+              lineHeight: 1,
+            }}
+            aria-label="Dismiss notice"
+          >
+            ×
+          </button>
+        </div>
+      )}
 
       {/* Seat Legend */}
       <div className="seat-legend">
@@ -488,7 +598,7 @@ export default function SeatSelection() {
           <div className="booking-bottom-inner">
             <div>
               <div style={{ fontSize: '0.78rem', color: '#6b7280' }}>
-                Selected Seats ({selectedSeats.length}):{' '}
+                Selected Seats ({selectedSeats.length} of {seatLimit}):{' '}
                 <strong style={{ color: '#111827' }}>
                   {selectedSeats.map((s) => `${s.rowLabel}${s.seatNumber}`).join(', ')}
                 </strong>
@@ -514,6 +624,46 @@ export default function SeatSelection() {
           </div>
         </div>
       )}
+
+      {/* Please Select Remaining Seats Popup Modal */}
+      {remainingSeatsModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setRemainingSeatsModal('')}
+        >
+          <div
+            className="modal-card figma-confirm-modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <AlertCircle size={38} color="#e93578" style={{ margin: '0 auto 0.6rem' }} />
+            <h3 className="figma-confirm-title">Please Select the Remaining Seats</h3>
+            <p className="figma-confirm-body">{remainingSeatsModal}</p>
+            <div
+              className="figma-confirm-actions"
+              style={{ display: 'flex', justifyContent: 'center' }}
+            >
+              <button
+                type="button"
+                className="btn btn-pink"
+                style={{ minWidth: '150px' }}
+                onClick={() => setRemainingSeatsModal('')}
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* How Many Seats? Dialog (Re-opened from top-right "✎ N Tickets" pill) */}
+      <SeatCountModal
+        isOpen={seatCountModalOpen}
+        onClose={() => setSeatCountModalOpen(false)}
+        showtime={showtime || { id }}
+        initialCount={seatLimit}
+        maxSeats={MAX_ALLOWED_SEATS}
+        onConfirm={handleUpdateSeatLimit}
+      />
 
       {/* Seats Already Booked / Locked Popup Modal */}
       {seatConflictModal && (

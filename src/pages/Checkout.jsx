@@ -1,6 +1,16 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useParams, useLocation, useNavigate, Link } from 'react-router-dom';
-import { Clock, Info, X, CheckCircle2, Ticket, ArrowLeft, ShieldAlert, Film, Printer } from 'lucide-react';
+import {
+  Clock,
+  Info,
+  X,
+  CheckCircle2,
+  Ticket,
+  ArrowLeft,
+  ShieldAlert,
+  Film,
+  Printer,
+} from 'lucide-react';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 import { useCity } from '../context/CityContext';
@@ -43,6 +53,7 @@ export default function Checkout() {
   const allowLeaveRef = useRef(false);
   const releasedRef = useRef(false);
   const guardPushedRef = useRef(false);
+  const confirmedGuardPushedRef = useRef(false);
   const pendingRedirectRef = useRef(null);
 
   // Payment modal state ('CARD' | 'NETBANKING' | 'UPI')
@@ -65,6 +76,7 @@ export default function Checkout() {
 
   const storageKey = bookingId ? `checkout_showtime_${bookingId}` : null;
   const releasedStorageKey = bookingId ? `checkout_released_${bookingId}` : null;
+  const completedStorageKey = bookingId ? `checkout_completed_${bookingId}` : null;
 
   const resolvedShowtimeId =
     navState.showtimeId ||
@@ -173,6 +185,13 @@ export default function Checkout() {
   useEffect(() => {
     if (!bookingId || confirmedData) return;
 
+    // Prevent browser Forward button from re-opening an already completed payment checkout
+    if (completedStorageKey && sessionStorage.getItem(completedStorageKey) === '1') {
+      allowLeaveRef.current = true;
+      navigate('/', { replace: true, state: null });
+      return;
+    }
+
     if (releasedStorageKey && sessionStorage.getItem(releasedStorageKey) === '1') {
       releasedRef.current = true;
       redirectToSeatMapOrFallback(resolvedShowtimeId);
@@ -191,6 +210,15 @@ export default function Checkout() {
         }
 
         const statusUpper = String(data?.status || '').toUpperCase();
+        if (statusUpper === 'CONFIRMED') {
+          if (completedStorageKey) {
+            sessionStorage.setItem(completedStorageKey, '1');
+          }
+          allowLeaveRef.current = true;
+          navigate('/', { replace: true, state: null });
+          return;
+        }
+
         const remaining = data?.locked_until
           ? Math.floor((new Date(data.locked_until).getTime() - Date.now()) / 1000)
           : 0;
@@ -221,7 +249,17 @@ export default function Checkout() {
         }
         redirectToSeatMapOrFallback(null);
       });
-  }, [booking, bookingId, confirmedData, storageKey, releasedStorageKey, resolvedShowtimeId, redirectToSeatMapOrFallback]);
+  }, [
+    booking,
+    bookingId,
+    confirmedData,
+    storageKey,
+    releasedStorageKey,
+    completedStorageKey,
+    resolvedShowtimeId,
+    redirectToSeatMapOrFallback,
+    navigate,
+  ]);
 
   useEffect(() => {
     if (confirmedData || secondsLeft <= 0) return;
@@ -231,7 +269,7 @@ export default function Checkout() {
     return () => clearInterval(timer);
   }, [confirmedData, secondsLeft]);
 
-  // Intercept browser Back button cleanly
+  // Intercept browser Back button BEFORE payment (opens Cancel Transaction modal)
   useEffect(() => {
     if (confirmedData || isExpired) return;
 
@@ -252,7 +290,25 @@ export default function Checkout() {
     return () => window.removeEventListener('popstate', handlePopState);
   }, [confirmedData, isExpired]);
 
-  // Intercept in-app <Link> clicks (e.g., Navbar logo, Home breadcrumb)
+  // After payment succeeds: Back button goes straight to Home (/), and Forward cannot return to Checkout
+  useEffect(() => {
+    if (!confirmedData) return;
+
+    if (!confirmedGuardPushedRef.current) {
+      window.history.replaceState({ confirmedTicket: true }, '', window.location.href);
+      window.history.pushState({ confirmedTicketGuard: true }, '', window.location.href);
+      confirmedGuardPushedRef.current = true;
+    }
+
+    const handleConfirmedPopState = () => {
+      navigate('/', { replace: true, state: null });
+    };
+
+    window.addEventListener('popstate', handleConfirmedPopState);
+    return () => window.removeEventListener('popstate', handleConfirmedPopState);
+  }, [confirmedData, navigate]);
+
+  // Intercept in-app <Link> clicks BEFORE payment
   useEffect(() => {
     if (confirmedData || isExpired) return;
 
@@ -311,12 +367,6 @@ export default function Checkout() {
 
     if (nextPath) {
       navigate(nextPath, { replace: true, state: null });
-      return;
-    }
-
-    if (guardPushedRef.current && window.history.length > 2) {
-      guardPushedRef.current = false;
-      window.history.go(-2);
       return;
     }
 
@@ -425,10 +475,13 @@ export default function Checkout() {
       if (storageKey) {
         localStorage.removeItem(storageKey);
       }
+      if (completedStorageKey) {
+        sessionStorage.setItem(completedStorageKey, '1');
+      }
       setPayModalOpen(false);
       setConfirmedData({
         id: result.id || bookingId,
-        payment_method: result.payment_method || `${activeTab} • ${subMethodTag}`,
+        payment_method: result.payment_method || `${activeTab} (${subMethodTag})`,
         payment_ref: result.payment_ref || paymentRef,
         total_amount: result.total_amount ?? totalAmount,
       });
@@ -473,7 +526,7 @@ export default function Checkout() {
     const cityLabel = showtime?.city_name || booking?.city_name || selectedCity?.name || '';
     const screenLabel = showtime?.screen_name || booking?.screen_name || 'Screen 1';
     const startTimeRaw = showtime?.start_time || booking?.start_time;
-    const seatTokens =
+    const seatCodesList =
       selectedSeats.length > 0
         ? selectedSeats.map((s) => `${s.rowLabel}${s.seatNumber}`)
         : String(booking?.seats || 'Reserved')
@@ -483,8 +536,8 @@ export default function Checkout() {
     const seatTiersList =
       selectedSeats.length > 0
         ? [...new Set(selectedSeats.map((s) => s.seatType).filter(Boolean))].join(' • ')
-        : 'RESERVED';
-    const formattedDate = startTimeRaw
+        : '';
+    const formattedDateOnly = startTimeRaw
       ? new Date(startTimeRaw).toLocaleDateString('en-GB', {
           weekday: 'short',
           day: '2-digit',
@@ -492,7 +545,7 @@ export default function Checkout() {
           year: 'numeric',
         })
       : '-';
-    const formattedTime = startTimeRaw
+    const formattedTimeOnly = startTimeRaw
       ? new Date(startTimeRaw).toLocaleTimeString([], {
           hour: '2-digit',
           minute: '2-digit',
@@ -511,224 +564,166 @@ export default function Checkout() {
           </p>
         </div>
 
-        {/* Vertical M-Ticket Card */}
+        {/* Printable Ticket Card Only (#printable-ticket-area) */}
         <div
+          id="printable-ticket-area"
           style={{
-            maxWidth: '410px',
+            maxWidth: '370px',
             margin: '0 auto 1.75rem',
             backgroundColor: '#ffffff',
-            borderRadius: '22px',
+            borderRadius: '18px',
             border: '1px solid #e5e7eb',
-            boxShadow: '0 22px 48px rgba(17, 24, 39, 0.14)',
+            boxShadow: '0 16px 38px rgba(17, 24, 39, 0.12)',
             overflow: 'hidden',
             position: 'relative',
           }}
         >
-          {/* Cinematic Dark Poster Header */}
+          {/* Top Dark Header Banner */}
           <div
             style={{
-              position: 'relative',
-              background: 'linear-gradient(135deg, #111827 0%, #1f2937 55%, #3b0d24 100%)',
-              padding: '1.35rem 2.1rem 1.35rem 1.25rem',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.9rem',
+              padding: '1.25rem 1.75rem 1.25rem 1.15rem',
+              background: 'linear-gradient(135deg, #1f1716 0%, #2d1e1c 100%)',
               color: '#ffffff',
-              overflow: 'hidden',
+              position: 'relative',
             }}
           >
-            {moviePosterUrl && !posterBroken && (
-              <div
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  backgroundImage: `url(${moviePosterUrl})`,
-                  backgroundSize: 'cover',
-                  backgroundPosition: 'center',
-                  filter: 'blur(18px) brightness(0.32)',
-                  transform: 'scale(1.15)',
-                  pointerEvents: 'none',
-                }}
-              />
-            )}
-
             <div
               style={{
-                position: 'relative',
-                zIndex: 1,
+                width: '72px',
+                height: '104px',
+                borderRadius: '10px',
+                overflow: 'hidden',
+                backgroundColor: '#111827',
+                border: '1px solid rgba(255, 255, 255, 0.18)',
+                flexShrink: 0,
                 display: 'flex',
-                alignItems: 'flex-start',
-                gap: '0.95rem',
+                alignItems: 'center',
+                justifyContent: 'center',
               }}
             >
-              <div
+              {moviePosterUrl && !posterBroken ? (
+                <img
+                  src={moviePosterUrl}
+                  alt={movieTitle}
+                  onError={() => setPosterBroken(true)}
+                  style={{
+                    width: '100%',
+                    height: '100%',
+                    objectFit: 'cover',
+                    display: 'block',
+                  }}
+                />
+              ) : (
+                <Film size={24} color="#e93578" />
+              )}
+            </div>
+
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <span
                 style={{
-                  width: '80px',
-                  height: '116px',
-                  borderRadius: '12px',
-                  overflow: 'hidden',
-                  backgroundColor: '#111827',
-                  border: '2px solid rgba(255, 255, 255, 0.2)',
-                  boxShadow: '0 10px 24px rgba(0, 0, 0, 0.45)',
-                  flexShrink: 0,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
+                  display: 'inline-block',
+                  backgroundColor: '#e93578',
+                  color: '#ffffff',
+                  fontSize: '0.66rem',
+                  fontWeight: 800,
+                  letterSpacing: '0.6px',
+                  padding: '0.18rem 0.6rem',
+                  borderRadius: '999px',
+                  textTransform: 'uppercase',
+                  marginBottom: '0.45rem',
                 }}
               >
-                {moviePosterUrl && !posterBroken ? (
-                  <img
-                    src={moviePosterUrl}
-                    alt={movieTitle}
-                    onError={() => setPosterBroken(true)}
-                    style={{
-                      width: '100%',
-                      height: '100%',
-                      objectFit: 'cover',
-                      display: 'block',
-                    }}
-                  />
-                ) : (
-                  <Film size={26} color="#e93578" />
-                )}
+                {[showtime?.language || 'Hindi', showtime?.format || '2D']
+                  .filter(Boolean)
+                  .join(' • ')}
+              </span>
+
+              <div
+                style={{
+                  fontSize: '1.18rem',
+                  fontWeight: 800,
+                  color: '#ffffff',
+                  lineHeight: 1.25,
+                }}
+              >
+                {movieTitle}
+                {certificate ? ` (${certificate})` : ''}
               </div>
 
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <span
-                  style={{
-                    display: 'inline-block',
-                    backgroundColor: '#e93578',
-                    color: '#ffffff',
-                    fontSize: '0.64rem',
-                    fontWeight: 800,
-                    letterSpacing: '0.8px',
-                    padding: '0.2rem 0.55rem',
-                    borderRadius: '999px',
-                    textTransform: 'uppercase',
-                    marginBottom: '0.4rem',
-                  }}
-                >
-                  {[showtime?.language || 'Hindi', showtime?.format || '2D']
-                    .filter(Boolean)
-                    .join(' • ')}
-                </span>
-
-                <div
-                  style={{
-                    fontSize: '1.16rem',
-                    fontWeight: 800,
-                    color: '#ffffff',
-                    lineHeight: 1.25,
-                  }}
-                >
-                  {movieTitle}
-                  {certificate ? ` (${certificate})` : ''}
-                </div>
-
-                <div
-                  style={{
-                    fontSize: '0.98rem',
-                    fontWeight: 800,
-                    color: '#fbcfe8',
-                    marginTop: '0.45rem',
-                    lineHeight: 1.3,
-                  }}
-                >
-                  {[theaterLabel, cityLabel].filter(Boolean).join(', ')}
-                </div>
+              <div
+                style={{
+                  fontSize: '0.84rem',
+                  fontWeight: 700,
+                  color: '#f472b6',
+                  marginTop: '0.3rem',
+                  lineHeight: 1.3,
+                }}
+              >
+                {[theaterLabel, cityLabel].filter(Boolean).join(', ')}
               </div>
             </div>
 
             <span
               style={{
                 position: 'absolute',
-                right: '0.55rem',
+                right: '0.45rem',
                 top: '50%',
                 transform: 'translateY(-50%) rotate(-90deg)',
                 fontSize: '0.66rem',
                 fontWeight: 700,
-                color: 'rgba(255, 255, 255, 0.65)',
-                letterSpacing: '1px',
-                textTransform: 'uppercase',
+                color: 'rgba(255, 255, 255, 0.72)',
+                letterSpacing: '0.8px',
                 whiteSpace: 'nowrap',
-                zIndex: 1,
               }}
             >
-              M-Ticket
+              M-TICKET
             </span>
           </div>
 
-          {/* 2x2 Showtime & Audi Metadata Grid */}
+          {/* Date, Showtime, Screen & Tickets Grid */}
           <div
             style={{
               display: 'grid',
               gridTemplateColumns: '1fr 1fr',
-              gap: '0.85rem 1rem',
-              padding: '1.15rem 1.35rem 0.9rem',
-              backgroundColor: '#ffffff',
+              gap: '0.9rem 1rem',
+              padding: '1.15rem 1.25rem 0.85rem',
             }}
           >
             <div>
-              <div
-                style={{
-                  fontSize: '0.66rem',
-                  fontWeight: 700,
-                  color: '#9ca3af',
-                  letterSpacing: '0.6px',
-                  textTransform: 'uppercase',
-                }}
-              >
+              <div style={{ fontSize: '0.66rem', fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase' }}>
                 Date
               </div>
-              <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#111827', marginTop: '0.15rem' }}>
-                {formattedDate}
+              <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#111827', marginTop: '0.15rem' }}>
+                {formattedDateOnly}
               </div>
             </div>
 
             <div>
-              <div
-                style={{
-                  fontSize: '0.66rem',
-                  fontWeight: 700,
-                  color: '#9ca3af',
-                  letterSpacing: '0.6px',
-                  textTransform: 'uppercase',
-                }}
-              >
+              <div style={{ fontSize: '0.66rem', fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase' }}>
                 Showtime
               </div>
-              <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#111827', marginTop: '0.15rem' }}>
-                {formattedTime}
+              <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#111827', marginTop: '0.15rem' }}>
+                {formattedTimeOnly}
               </div>
             </div>
 
             <div>
-              <div
-                style={{
-                  fontSize: '0.66rem',
-                  fontWeight: 700,
-                  color: '#9ca3af',
-                  letterSpacing: '0.6px',
-                  textTransform: 'uppercase',
-                }}
-              >
+              <div style={{ fontSize: '0.66rem', fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase' }}>
                 Screen / Audi
               </div>
-              <div style={{ fontSize: '0.84rem', fontWeight: 800, color: '#111827', marginTop: '0.15rem' }}>
+              <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#111827', marginTop: '0.15rem' }}>
                 {screenLabel.toUpperCase()}
               </div>
             </div>
 
             <div>
-              <div
-                style={{
-                  fontSize: '0.66rem',
-                  fontWeight: 700,
-                  color: '#9ca3af',
-                  letterSpacing: '0.6px',
-                  textTransform: 'uppercase',
-                }}
-              >
+              <div style={{ fontSize: '0.66rem', fontWeight: 700, color: '#9ca3af', textTransform: 'uppercase' }}>
                 Tickets
               </div>
-              <div style={{ fontSize: '0.84rem', fontWeight: 700, color: '#111827', marginTop: '0.15rem' }}>
+              <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#111827', marginTop: '0.15rem' }}>
                 {ticketCount} {ticketCount > 1 ? 'Seats' : 'Seat'}
               </div>
             </div>
@@ -738,80 +733,77 @@ export default function Checkout() {
           <div
             style={{
               position: 'relative',
-              height: '24px',
+              height: '20px',
               display: 'flex',
               alignItems: 'center',
-              backgroundColor: '#ffffff',
             }}
           >
             <span
               style={{
-                width: '24px',
-                height: '24px',
+                width: '20px',
+                height: '20px',
                 borderRadius: '50%',
                 backgroundColor: '#f3f4f6',
                 borderRight: '1px solid #e5e7eb',
-                marginLeft: '-12px',
+                marginLeft: '-10px',
                 flexShrink: 0,
               }}
             />
             <div
               style={{
                 flex: 1,
-                borderTop: '2px dashed #e5e7eb',
+                borderTop: '1.5px dashed #d1d5db',
               }}
             />
             <span
               style={{
-                width: '24px',
-                height: '24px',
+                width: '20px',
+                height: '20px',
                 borderRadius: '50%',
                 backgroundColor: '#f3f4f6',
                 borderLeft: '1px solid #e5e7eb',
-                marginRight: '-12px',
+                marginRight: '-10px',
                 flexShrink: 0,
               }}
             />
           </div>
 
-          {/* Seat Pills & Boarding Barcode Stub */}
-          <div style={{ textAlign: 'center', padding: '0.75rem 1.35rem 1.25rem' }}>
-            <div
-              style={{
-                fontSize: '0.7rem',
-                fontWeight: 800,
-                color: '#6b7280',
-                letterSpacing: '0.8px',
-                textTransform: 'uppercase',
-                marginBottom: '0.5rem',
-              }}
-            >
-              {seatTiersList}
-            </div>
+          {/* Center Seat Badges, Barcode & Booking ID */}
+          <div style={{ textAlign: 'center', padding: '0.85rem 1.25rem 1.15rem' }}>
+            {seatTiersList && (
+              <div
+                style={{
+                  fontSize: '0.7rem',
+                  fontWeight: 700,
+                  color: '#6b7280',
+                  letterSpacing: '0.6px',
+                  textTransform: 'uppercase',
+                  marginBottom: '0.55rem',
+                }}
+              >
+                {seatTiersList}
+              </div>
+            )}
 
             <div
               style={{
                 display: 'flex',
                 flexWrap: 'wrap',
                 justifyContent: 'center',
-                gap: '0.4rem',
-                marginBottom: '1rem',
+                gap: '0.45rem',
+                marginBottom: '0.9rem',
               }}
             >
-              {seatTokens.map((code) => (
+              {seatCodesList.map((code) => (
                 <span
                   key={code}
                   style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    minWidth: '40px',
-                    padding: '0.3rem 0.65rem',
+                    padding: '0.35rem 0.65rem',
                     borderRadius: '8px',
+                    border: '1.5px solid #fbcfe8',
                     backgroundColor: '#fdf2f8',
-                    border: '1.5px solid #f9a8d4',
-                    color: '#be185d',
-                    fontSize: '0.86rem',
+                    color: '#e93578',
+                    fontSize: '0.84rem',
                     fontWeight: 800,
                   }}
                 >
@@ -822,22 +814,22 @@ export default function Checkout() {
 
             <div
               className="barcode-lines-horizontal"
-              style={{ maxWidth: '210px', margin: '0 auto 0.5rem', opacity: 0.75 }}
+              style={{ maxWidth: '170px', margin: '0 auto 0.55rem' }}
             />
 
             <div
               style={{
-                fontSize: '0.78rem',
+                fontSize: '0.82rem',
                 fontWeight: 800,
                 color: '#111827',
-                letterSpacing: '0.8px',
+                letterSpacing: '0.4px',
               }}
             >
               BOOKING ID: {confirmedData.payment_ref}
             </div>
           </div>
 
-          {/* Payment Info Strip */}
+          {/* Info Strip */}
           <div
             style={{
               backgroundColor: '#f9fafb',
@@ -845,9 +837,8 @@ export default function Checkout() {
               textAlign: 'center',
               fontSize: '0.74rem',
               color: '#6b7280',
-              fontWeight: 500,
-              borderTop: '1px solid #f3f4f6',
-              borderBottom: '1px solid #f3f4f6',
+              borderTop: '1px solid #e5e7eb',
+              borderBottom: '1px solid #e5e7eb',
             }}
           >
             Paid via {confirmedData.payment_method}
@@ -859,23 +850,18 @@ export default function Checkout() {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
-              padding: '0.95rem 1.35rem',
-              backgroundColor: '#ffffff',
+              padding: '0.9rem 1.25rem',
+              fontSize: '0.86rem',
             }}
           >
-            <span style={{ color: '#4b5563', fontSize: '0.86rem', fontWeight: 600 }}>
-              Total Amount Paid
-            </span>
-            <strong style={{ color: '#16a34a', fontSize: '1.08rem', fontWeight: 800 }}>
+            <span style={{ color: '#4b5563', fontWeight: 500 }}>Total Amount</span>
+            <strong style={{ color: '#16a34a', fontSize: '0.98rem', fontWeight: 800 }}>
               ₹{Number(confirmedData.total_amount).toFixed(2)}
             </strong>
           </div>
         </div>
 
         <div style={{ display: 'flex', gap: '0.75rem', justifyContent: 'center', flexWrap: 'wrap' }}>
-          <Link to="/bookings" className="btn btn-pink">
-            <Ticket size={16} /> View Ticket History
-          </Link>
           <button
             type="button"
             className="btn btn-outline"
@@ -883,6 +869,9 @@ export default function Checkout() {
           >
             <Printer size={16} /> Print Ticket
           </button>
+          <Link to="/bookings" className="btn btn-pink">
+            <Ticket size={16} /> View Ticket History
+          </Link>
           <Link to="/" className="btn btn-outline">
             Back to Home
           </Link>
