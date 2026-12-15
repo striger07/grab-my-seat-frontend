@@ -20,6 +20,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Search,
+  Star,
 } from 'lucide-react';
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
@@ -62,9 +63,62 @@ const MOVIES_PER_PAGE = 10;
 const THEATERS_PER_PAGE = 10;
 const SHOWTIMES_PER_PAGE = 10;
 
-const LANGUAGE_OPTIONS = ['Hindi', 'English', 'Tamil', 'Telugu', 'Spanish', 'German', 'French'];
-const GENRE_OPTIONS = ['Action', 'Drama', 'Thriller', 'Sci-Fi', 'Comedy', 'Romance', 'Adventure'];
+const DEFAULT_LANGUAGE_OPTIONS = ['Hindi', 'English', 'Tamil', 'Telugu', 'Spanish', 'German', 'French'];
+const DEFAULT_GENRE_OPTIONS = ['Action', 'Drama', 'Thriller', 'Sci-Fi', 'Comedy', 'Romance', 'Adventure'];
+const DEFAULT_CERTIFICATE_OPTIONS = ['U', 'UA', 'A'];
+const DEFAULT_FORMAT_OPTIONS = ['2D', '3D', 'IMAX', '4DX'];
 const STATUS_OPTIONS = ['Active', 'Inactive'];
+
+const CUSTOM_METADATA_STORAGE_KEY = 'gms_custom_movie_metadata_v1';
+const POPULAR_CITIES_STORAGE_KEY = 'gms_popular_city_ids_v1';
+
+const loadStoredPopularCityIds = () => {
+  try {
+    const raw = localStorage.getItem(POPULAR_CITIES_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map(String) : null;
+  } catch {
+    return null;
+  }
+};
+
+const saveStoredPopularCityIds = (ids) => {
+  try {
+    localStorage.setItem(POPULAR_CITIES_STORAGE_KEY, JSON.stringify(ids.map(String)));
+  } catch {
+    // Ignore storage errors
+  }
+};
+
+const mergeUniqueStrings = (...lists) => {
+  const seen = new Map();
+  lists.flat().forEach((item) => {
+    const cleaned = String(item || '').trim();
+    if (!cleaned) return;
+    const key = cleaned.toLowerCase();
+    if (!seen.has(key)) {
+      seen.set(key, cleaned);
+    }
+  });
+  return Array.from(seen.values());
+};
+
+const loadStoredMovieMetadata = () => {
+  try {
+    const raw = localStorage.getItem(CUSTOM_METADATA_STORAGE_KEY);
+    if (!raw) return { genres: [], languages: [], certificates: [], formats: [] };
+    const parsed = JSON.parse(raw);
+    return {
+      genres: Array.isArray(parsed?.genres) ? parsed.genres : [],
+      languages: Array.isArray(parsed?.languages) ? parsed.languages : [],
+      certificates: Array.isArray(parsed?.certificates) ? parsed.certificates : [],
+      formats: Array.isArray(parsed?.formats) ? parsed.formats : [],
+    };
+  } catch {
+    return { genres: [], languages: [], certificates: [], formats: [] };
+  }
+};
 
 const INDIAN_STATES_AND_UTS = [
   'Andaman and Nicobar Islands',
@@ -108,7 +162,7 @@ const INDIAN_STATES_AND_UTS = [
 const formatTheaterStatusLabel = (rawStatus) =>
   String(rawStatus || 'ACTIVE').trim().toUpperCase() === 'INACTIVE' ? 'Inactive' : 'Active';
 
-const VALID_TABS = ['movies', 'theaters', 'showtimes'];
+const VALID_TABS = ['movies', 'theaters', 'cities', 'showtimes'];
 const VALID_VIEWS = ['list', 'form', 'screens'];
 
 export default function AdminDashboard() {
@@ -131,18 +185,39 @@ export default function AdminDashboard() {
   const [allShowtimes, setAllShowtimes] = useState([]);
   const [screens, setScreens] = useState([]);
 
+  // Persisted custom movie metadata (genres, languages, certificates, formats)
+  const [customMovieMeta, setCustomMovieMeta] = useState(loadStoredMovieMetadata);
+
+  const persistCustomMovieMeta = useCallback((updater) => {
+    setCustomMovieMeta((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      try {
+        localStorage.setItem(CUSTOM_METADATA_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  }, []);
+
   // Movie list search, sort & pagination state (server-side)
   const [movieListSearch, setMovieListSearch] = useState('');
-  const [movieSort, setMovieSort] = useState('latest_created'); // 'latest_created' (default) | 'first_created' | 'alpha'
+  const [movieSort, setMovieSort] = useState('latest_created');
   const [moviePage, setMoviePage] = useState(1);
 
   // Theatre list filters, search, sort & pagination state (server-side)
-  const [selectedStateFilter, setSelectedStateFilter] = useState('ALL');
   const [selectedCityFilter, setSelectedCityFilter] = useState('ALL');
   const [cityFilterSearch, setCityFilterSearch] = useState('');
   const [theaterFilterSearch, setTheaterFilterSearch] = useState('');
-  const [theaterSort, setTheaterSort] = useState('alpha'); // 'alpha' (default) | 'latest'
+  const [theaterSort, setTheaterSort] = useState('alpha');
   const [theaterPage, setTheaterPage] = useState(1);
+
+  // Manage Cities tab state
+  const [manageCitySearch, setManageCitySearch] = useState('');
+  const [manageCityPopularFilter, setManageCityPopularFilter] = useState('ALL'); // 'ALL' | 'POPULAR' | 'OTHER'
+  const [cityForm, setCityForm] = useState({ name: '', state: '', is_popular: false });
+  const [cityStateSearchQuery, setCityStateSearchQuery] = useState('');
+  const [cityStateDropdownOpen, setCityStateDropdownOpen] = useState(false);
 
   // Showtime list search, city filter & pagination state
   const [showtimeMovieSearch, setShowtimeMovieSearch] = useState('');
@@ -152,12 +227,21 @@ export default function AdminDashboard() {
   const [showtimeDateFilter, setShowtimeDateFilter] = useState('');
   const [showtimePage, setShowtimePage] = useState(1);
 
-  // Searchable combobox state for Movie Form (Genre & Language)
+  // Searchable combobox state for Movie Form (Genre, Language, Certificate & Formats)
   const [genreSearchQuery, setGenreSearchQuery] = useState('');
   const [genreDropdownOpen, setGenreDropdownOpen] = useState(false);
   const [languageSearchQuery, setLanguageSearchQuery] = useState('');
   const [languageDropdownOpen, setLanguageDropdownOpen] = useState(false);
-  const [movieFormErrors, setMovieFormErrors] = useState({ genres: '', languages: '' });
+  const [certificateSearchQuery, setCertificateSearchQuery] = useState('UA');
+  const [certificateDropdownOpen, setCertificateDropdownOpen] = useState(false);
+  const [formatSearchQuery, setFormatSearchQuery] = useState('');
+  const [formatDropdownOpen, setFormatDropdownOpen] = useState(false);
+  const [movieFormErrors, setMovieFormErrors] = useState({
+    genres: '',
+    languages: '',
+    certificate: '',
+    formats: '',
+  });
 
   // Searchable combobox state for Theatre Form (City & Status)
   const [citySearchQuery, setCitySearchQuery] = useState('');
@@ -180,12 +264,6 @@ export default function AdminDashboard() {
   const [duplicateMovieTitle, setDuplicateMovieTitle] = useState('');
   const [duplicateTheaterMsg, setDuplicateTheaterMsg] = useState('');
 
-  // City inline/modal creator state + Searchable State Dropdown
-  const [showCityModal, setShowCityModal] = useState(false);
-  const [cityForm, setCityForm] = useState({ name: '', state: '' });
-  const [modalStateSearchQuery, setModalStateSearchQuery] = useState('');
-  const [modalStateDropdownOpen, setModalStateDropdownOpen] = useState(false);
-
   // Movie Form State (Add / Edit)
   const [editingMovieId, setEditingMovieId] = useState(null);
   const [movieForm, setMovieForm] = useState({
@@ -196,7 +274,7 @@ export default function AdminDashboard() {
     duration_mins: 150,
     genres: [],
     languages: [],
-    formats: '2D, IMAX',
+    formats: ['2D', 'IMAX'],
     section_tag: 'now_showing',
     release_date: getTodayDate(),
   });
@@ -254,7 +332,6 @@ export default function AdminDashboard() {
     [setSearchParams]
   );
 
-  // If the user presses the browser Back button out of a sub-view into 'list', reset edit flags
   useEffect(() => {
     if (subView === 'list') {
       setIsEditingShowtimeGroup(false);
@@ -280,10 +357,20 @@ export default function AdminDashboard() {
   const fetchCities = useCallback(async () => {
     try {
       const citiesRes = await api.get('/cities');
-      const cityList = Array.isArray(citiesRes.data?.cities ?? citiesRes.data)
+      const rawList = Array.isArray(citiesRes.data?.cities ?? citiesRes.data)
         ? citiesRes.data?.cities ?? citiesRes.data
         : [];
-      setCities(cityList);
+      const storedPopularIds = loadStoredPopularCityIds();
+      const hydratedList = rawList.map((c) => ({
+        ...c,
+        is_popular:
+          typeof c.is_popular === 'boolean'
+            ? c.is_popular
+            : storedPopularIds
+            ? storedPopularIds.includes(String(c.id))
+            : false,
+      }));
+      setCities(hydratedList);
     } catch (err) {
       showToast('error', err.response?.data?.error || 'Failed to load cities');
     }
@@ -370,9 +457,6 @@ export default function AdminDashboard() {
       if (selectedCityFilter && selectedCityFilter !== 'ALL') {
         params.city_id = selectedCityFilter;
       }
-      if (selectedStateFilter && selectedStateFilter !== 'ALL') {
-        params.state = selectedStateFilter;
-      }
       if (cityFilterSearch.trim()) {
         params.city_search = cityFilterSearch.trim();
       }
@@ -395,7 +479,6 @@ export default function AdminDashboard() {
     theaterSort,
     theaterPage,
     selectedCityFilter,
-    selectedStateFilter,
     cityFilterSearch,
     theaterFilterSearch,
   ]);
@@ -545,6 +628,47 @@ export default function AdminDashboard() {
     container.scrollBy({ left: direction * 280, behavior: 'smooth' });
   };
 
+  // Master lists combining defaults + persisted custom items + values from existing DB movies
+  const allGenreOptions = useMemo(
+    () =>
+      mergeUniqueStrings(
+        DEFAULT_GENRE_OPTIONS,
+        customMovieMeta.genres,
+        movies.flatMap((m) => (Array.isArray(m.genres) ? m.genres : []))
+      ),
+    [customMovieMeta.genres, movies]
+  );
+
+  const allLanguageOptions = useMemo(
+    () =>
+      mergeUniqueStrings(
+        DEFAULT_LANGUAGE_OPTIONS,
+        customMovieMeta.languages,
+        movies.flatMap((m) => (Array.isArray(m.languages) ? m.languages : []))
+      ),
+    [customMovieMeta.languages, movies]
+  );
+
+  const allCertificateOptions = useMemo(
+    () =>
+      mergeUniqueStrings(
+        DEFAULT_CERTIFICATE_OPTIONS,
+        customMovieMeta.certificates,
+        movies.map((m) => m.certificate)
+      ),
+    [customMovieMeta.certificates, movies]
+  );
+
+  const allFormatOptions = useMemo(
+    () =>
+      mergeUniqueStrings(
+        DEFAULT_FORMAT_OPTIONS,
+        customMovieMeta.formats,
+        movies.flatMap((m) => (Array.isArray(m.formats) ? m.formats : []))
+      ),
+    [customMovieMeta.formats, movies]
+  );
+
   const availableLanguagesForShowtimeForm = useMemo(() => {
     if (showtimeMovieLanguages.length > 0) {
       return showtimeMovieLanguages;
@@ -553,8 +677,8 @@ export default function AdminDashboard() {
     if (Array.isArray(matchedMovie?.languages) && matchedMovie.languages.length > 0) {
       return matchedMovie.languages;
     }
-    return LANGUAGE_OPTIONS;
-  }, [showtimeMovieLanguages, movies, showtimeForm.movie_id]);
+    return allLanguageOptions;
+  }, [showtimeMovieLanguages, movies, showtimeForm.movie_id, allLanguageOptions]);
 
   const selectedScreenObj = useMemo(
     () => screens.find((sc) => String(sc.id) === String(showtimeForm.screen_id)) || null,
@@ -595,62 +719,190 @@ export default function AdminDashboard() {
   const movieRangeStart = totalMovies === 0 ? 0 : (moviePage - 1) * MOVIES_PER_PAGE + 1;
   const movieRangeEnd = Math.min(moviePage * MOVIES_PER_PAGE, totalMovies);
 
-  // Unique normalized states from cities list (for Theatre Filter Bar)
-  const uniqueStates = useMemo(() => {
-    const seen = new Map();
-    cities.forEach((c) => {
-      const raw = String(c.state || '').trim();
-      if (!raw) return;
-      const key = raw.toLowerCase();
-      if (!seen.has(key)) {
-        seen.set(key, raw);
-      }
-    });
-    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
-  }, [cities]);
-
-  // Searchable Genres & Languages for Add/Edit Movie Form
+  // Searchable Genres, Languages, Certificates & Formats for Add/Edit Movie Form
   const searchedGenres = useMemo(() => {
     const q = genreSearchQuery.trim().toLowerCase();
-    return GENRE_OPTIONS.filter(
+    return allGenreOptions.filter(
       (g) => !movieForm.genres.includes(g) && (!q || g.toLowerCase().includes(q))
     );
-  }, [genreSearchQuery, movieForm.genres]);
+  }, [allGenreOptions, genreSearchQuery, movieForm.genres]);
+
+  const canCreateNewGenre = useMemo(() => {
+    const q = genreSearchQuery.trim();
+    if (!q) return false;
+    return !allGenreOptions.some((g) => g.toLowerCase() === q.toLowerCase());
+  }, [genreSearchQuery, allGenreOptions]);
 
   const searchedLanguages = useMemo(() => {
     const q = languageSearchQuery.trim().toLowerCase();
-    return LANGUAGE_OPTIONS.filter(
+    return allLanguageOptions.filter(
       (l) => !movieForm.languages.includes(l) && (!q || l.toLowerCase().includes(q))
     );
-  }, [languageSearchQuery, movieForm.languages]);
+  }, [allLanguageOptions, languageSearchQuery, movieForm.languages]);
 
-  // Searchable States list for Add City Modal
-  const searchedModalStates = useMemo(() => {
-    const q = modalStateSearchQuery.trim().toLowerCase();
+  const canCreateNewLanguage = useMemo(() => {
+    const q = languageSearchQuery.trim();
+    if (!q) return false;
+    return !allLanguageOptions.some((l) => l.toLowerCase() === q.toLowerCase());
+  }, [languageSearchQuery, allLanguageOptions]);
+
+  const searchedCertificates = useMemo(() => {
+    const q = certificateSearchQuery.trim().toLowerCase();
+    const currentCert = String(movieForm.certificate || '').trim().toLowerCase();
+    if (!q || (currentCert && q === currentCert)) return allCertificateOptions;
+    return allCertificateOptions.filter((cert) => cert.toLowerCase().includes(q));
+  }, [allCertificateOptions, certificateSearchQuery, movieForm.certificate]);
+
+  const canCreateNewCertificate = useMemo(() => {
+    const q = certificateSearchQuery.trim();
+    if (!q) return false;
+    return !allCertificateOptions.some((cert) => cert.toLowerCase() === q.toLowerCase());
+  }, [certificateSearchQuery, allCertificateOptions]);
+
+  const searchedFormats = useMemo(() => {
+    const q = formatSearchQuery.trim().toLowerCase();
+    return allFormatOptions.filter(
+      (fmt) => !movieForm.formats.includes(fmt) && (!q || fmt.toLowerCase().includes(q))
+    );
+  }, [allFormatOptions, formatSearchQuery, movieForm.formats]);
+
+  const canCreateNewFormat = useMemo(() => {
+    const q = formatSearchQuery.trim();
+    if (!q) return false;
+    return !allFormatOptions.some((fmt) => fmt.toLowerCase() === q.toLowerCase());
+  }, [formatSearchQuery, allFormatOptions]);
+
+  const handleCreateAndSelectGenre = (rawVal) => {
+    const cleaned = String(rawVal || '').trim();
+    if (!cleaned) return;
+    const existing = allGenreOptions.find((g) => g.toLowerCase() === cleaned.toLowerCase());
+    const finalLabel = existing || cleaned;
+
+    if (!existing) {
+      persistCustomMovieMeta((prev) => ({
+        ...prev,
+        genres: mergeUniqueStrings(prev.genres, [finalLabel]),
+      }));
+      showToast('success', `Genre "${finalLabel}" created and saved!`);
+    }
+
+    setMovieForm((prev) => ({
+      ...prev,
+      genres: mergeUniqueStrings(prev.genres, [finalLabel]),
+    }));
+    setMovieFormErrors((prev) => ({ ...prev, genres: '' }));
+    setGenreSearchQuery('');
+    setGenreDropdownOpen(false);
+  };
+
+  const handleCreateAndSelectLanguage = (rawVal) => {
+    const cleaned = String(rawVal || '').trim();
+    if (!cleaned) return;
+    const existing = allLanguageOptions.find((l) => l.toLowerCase() === cleaned.toLowerCase());
+    const finalLabel = existing || cleaned;
+
+    if (!existing) {
+      persistCustomMovieMeta((prev) => ({
+        ...prev,
+        languages: mergeUniqueStrings(prev.languages, [finalLabel]),
+      }));
+      showToast('success', `Language "${finalLabel}" created and saved!`);
+    }
+
+    setMovieForm((prev) => ({
+      ...prev,
+      languages: mergeUniqueStrings(prev.languages, [finalLabel]),
+    }));
+    setMovieFormErrors((prev) => ({ ...prev, languages: '' }));
+    setLanguageSearchQuery('');
+    setLanguageDropdownOpen(false);
+  };
+
+  const handleCreateAndSelectCertificate = (rawVal) => {
+    const cleaned = String(rawVal || '').trim().toUpperCase();
+    if (!cleaned) return;
+    const existing = allCertificateOptions.find(
+      (cert) => cert.toLowerCase() === cleaned.toLowerCase()
+    );
+    const finalLabel = existing || cleaned;
+
+    if (!existing) {
+      persistCustomMovieMeta((prev) => ({
+        ...prev,
+        certificates: mergeUniqueStrings(prev.certificates, [finalLabel]),
+      }));
+      showToast('success', `Certificate "${finalLabel}" created and saved!`);
+    }
+
+    setMovieForm((prev) => ({
+      ...prev,
+      certificate: finalLabel,
+    }));
+    setMovieFormErrors((prev) => ({ ...prev, certificate: '' }));
+    setCertificateSearchQuery(finalLabel);
+    setCertificateDropdownOpen(false);
+  };
+
+  const handleCreateAndSelectFormat = (rawVal) => {
+    const cleaned = String(rawVal || '').trim();
+    if (!cleaned) return;
+    const existing = allFormatOptions.find((fmt) => fmt.toLowerCase() === cleaned.toLowerCase());
+    const finalLabel = existing || cleaned;
+
+    if (!existing) {
+      persistCustomMovieMeta((prev) => ({
+        ...prev,
+        formats: mergeUniqueStrings(prev.formats, [finalLabel]),
+      }));
+      showToast('success', `Format "${finalLabel}" created and saved!`);
+    }
+
+    setMovieForm((prev) => ({
+      ...prev,
+      formats: mergeUniqueStrings(prev.formats, [finalLabel]),
+    }));
+    setMovieFormErrors((prev) => ({ ...prev, formats: '' }));
+    setFormatSearchQuery('');
+    setFormatDropdownOpen(false);
+  };
+
+  // Searchable States list for Manage Cities form
+  const searchedCityStates = useMemo(() => {
+    const q = cityStateSearchQuery.trim().toLowerCase();
     if (!q) return INDIAN_STATES_AND_UTS;
     return INDIAN_STATES_AND_UTS.filter((st) => st.toLowerCase().includes(q));
-  }, [modalStateSearchQuery]);
+  }, [cityStateSearchQuery]);
 
-  // Filtered cities bar based on selected State + City Search Input
-  const visibleFilterCities = useMemo(() => {
-    const q = cityFilterSearch.trim().toLowerCase();
-    return cities.filter((c) => {
-      const matchesState =
-        selectedStateFilter === 'ALL' ||
-        String(c.state || '').trim().toLowerCase() === selectedStateFilter.toLowerCase();
-      const matchesSearch =
-        !q ||
-        String(c.name || '').toLowerCase().includes(q) ||
-        String(c.state || '').toLowerCase().includes(q);
-      return matchesState && matchesSearch;
-    });
-  }, [cities, selectedStateFilter, cityFilterSearch]);
+  // Filtered & sorted list for Manage Cities tab
+  const popularCitiesCount = useMemo(
+    () => cities.filter((c) => Boolean(c.is_popular)).length,
+    [cities]
+  );
+
+  const filteredManagedCities = useMemo(() => {
+    const q = manageCitySearch.trim().toLowerCase();
+    return cities
+      .filter((c) => {
+        if (manageCityPopularFilter === 'POPULAR' && !c.is_popular) return false;
+        if (manageCityPopularFilter === 'OTHER' && c.is_popular) return false;
+        if (!q) return true;
+        return (
+          String(c.name || '').toLowerCase().includes(q) ||
+          String(c.state || '').toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => {
+        if (Boolean(a.is_popular) !== Boolean(b.is_popular)) {
+          return a.is_popular ? -1 : 1;
+        }
+        return String(a.name || '').localeCompare(String(b.name || ''));
+      });
+  }, [cities, manageCitySearch, manageCityPopularFilter]);
 
   // Reset theater pagination to page 1 whenever filters or sort change
   useEffect(() => {
     setTheaterPage(1);
   }, [
-    selectedStateFilter,
     selectedCityFilter,
     cityFilterSearch,
     theaterFilterSearch,
@@ -994,14 +1246,6 @@ export default function AdminDashboard() {
     navigateAdminView(tab, 'list');
   };
 
-  const openCityCreatorModal = () => {
-    const defaultState = selectedStateFilter !== 'ALL' ? selectedStateFilter : '';
-    setCityForm({ name: '', state: defaultState });
-    setModalStateSearchQuery(defaultState);
-    setModalStateDropdownOpen(false);
-    setShowCityModal(true);
-  };
-
   const openAddMovieForm = () => {
     setEditingMovieId(null);
     setMovieForm({
@@ -1012,48 +1256,59 @@ export default function AdminDashboard() {
       duration_mins: 150,
       genres: [],
       languages: [],
-      formats: '2D, IMAX',
+      formats: ['2D', 'IMAX'],
       section_tag: 'now_showing',
       release_date: getTodayDate(),
     });
     setGenreSearchQuery('');
     setLanguageSearchQuery('');
+    setCertificateSearchQuery('UA');
+    setFormatSearchQuery('');
     setGenreDropdownOpen(false);
     setLanguageDropdownOpen(false);
-    setMovieFormErrors({ genres: '', languages: '' });
+    setCertificateDropdownOpen(false);
+    setFormatDropdownOpen(false);
+    setMovieFormErrors({ genres: '', languages: '', certificate: '', formats: '' });
     navigateAdminView('movies', 'form');
   };
 
   const openEditMovieForm = (movie) => {
     setEditingMovieId(movie.id);
+    const initialCert = String(movie.certificate || 'UA').trim() || 'UA';
+    const initialFormats = Array.isArray(movie.formats)
+      ? movie.formats
+      : typeof movie.formats === 'string'
+      ? movie.formats.split(',').map((s) => s.trim()).filter(Boolean)
+      : ['2D'];
+
     setMovieForm({
       title: movie.title || '',
       description: movie.description || '',
-      certificate: movie.certificate || 'UA',
+      certificate: initialCert,
       poster_url: movie.poster_url || '',
       duration_mins: movie.duration_mins || 150,
       genres: Array.isArray(movie.genres) ? movie.genres : [],
       languages: Array.isArray(movie.languages) ? movie.languages : [],
-      formats: Array.isArray(movie.formats) ? movie.formats.join(', ') : '2D',
+      formats: initialFormats,
       section_tag: movie.section_tag || 'now_showing',
       release_date: movie.release_date ? String(movie.release_date).slice(0, 10) : getTodayDate(),
     });
     setGenreSearchQuery('');
     setLanguageSearchQuery('');
+    setCertificateSearchQuery(initialCert);
+    setFormatSearchQuery('');
     setGenreDropdownOpen(false);
     setLanguageDropdownOpen(false);
-    setMovieFormErrors({ genres: '', languages: '' });
+    setCertificateDropdownOpen(false);
+    setFormatDropdownOpen(false);
+    setMovieFormErrors({ genres: '', languages: '', certificate: '', formats: '' });
     navigateAdminView('movies', 'form');
   };
 
   const openAddTheaterForm = () => {
     setEditingTheaterId(null);
     const defaultCity =
-      selectedCityFilter !== 'ALL'
-        ? cityMap[String(selectedCityFilter)]
-        : visibleFilterCities.length === 1
-        ? visibleFilterCities[0]
-        : null;
+      selectedCityFilter !== 'ALL' ? cityMap[String(selectedCityFilter)] : null;
 
     setTheaterForm({
       city_id: defaultCity ? String(defaultCity.id) : '',
@@ -1240,25 +1495,39 @@ export default function AdminDashboard() {
     const nextErrors = {
       genres: movieForm.genres.length === 0 ? 'Genre is required' : '',
       languages: movieForm.languages.length === 0 ? 'Language is required' : '',
+      certificate: !String(movieForm.certificate || '').trim() ? 'Certificate is required' : '',
+      formats: movieForm.formats.length === 0 ? 'Format is required' : '',
     };
     setMovieFormErrors(nextErrors);
 
-    if (nextErrors.genres || nextErrors.languages) {
+    if (
+      nextErrors.genres ||
+      nextErrors.languages ||
+      nextErrors.certificate ||
+      nextErrors.formats
+    ) {
       return;
     }
 
     setLoading(true);
     try {
-      const splitCSV = (str) =>
-        String(str)
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean);
+      const cleanedCert = String(movieForm.certificate || 'UA').trim();
+      const cleanedFormats = Array.isArray(movieForm.formats)
+        ? movieForm.formats.map((s) => String(s).trim()).filter(Boolean)
+        : [];
+
+      // Persist all chosen genres, languages, certificate, and formats forever
+      persistCustomMovieMeta((prev) => ({
+        genres: mergeUniqueStrings(prev.genres, movieForm.genres),
+        languages: mergeUniqueStrings(prev.languages, movieForm.languages),
+        certificates: mergeUniqueStrings(prev.certificates, [cleanedCert]),
+        formats: mergeUniqueStrings(prev.formats, cleanedFormats),
+      }));
 
       const payload = {
         title: trimmedTitle,
         description: movieForm.description.trim(),
-        certificate: movieForm.certificate,
+        certificate: cleanedCert,
         poster_url:
           movieForm.poster_url.trim() ||
           `https://placehold.co/500x750/111827/e93578?text=${encodeURIComponent(
@@ -1268,7 +1537,7 @@ export default function AdminDashboard() {
         duration_mins: Number(movieForm.duration_mins),
         genres: movieForm.genres,
         languages: movieForm.languages,
-        formats: splitCSV(movieForm.formats),
+        formats: cleanedFormats,
         section_tag: movieForm.section_tag,
         release_date: movieForm.release_date,
       };
@@ -1326,20 +1595,84 @@ export default function AdminDashboard() {
 
     setLoading(true);
     try {
-      await api.post('/cities', {
+      const res = await api.post('/cities', {
         name: trimmedName,
         state: matchedValidState,
+        is_popular: Boolean(cityForm.is_popular),
       });
-      showToast('success', `City "${trimmedName}" (${matchedValidState}) has been added!`);
-      setCityForm({ name: '', state: '' });
-      setModalStateSearchQuery('');
-      setShowCityModal(false);
-      fetchCatalog();
+
+      const createdCity = res.data?.city || res.data || null;
+      if (cityForm.is_popular) {
+        const currentPopularIds = cities
+          .filter((c) => c.is_popular)
+          .map((c) => String(c.id));
+        if (createdCity?.id) {
+          saveStoredPopularCityIds([...currentPopularIds, String(createdCity.id)]);
+        }
+      }
+
+      showToast(
+        'success',
+        `City "${trimmedName}" (${matchedValidState}) added${
+          cityForm.is_popular ? ' & marked Popular!' : '!'
+        }`
+      );
+      setCityForm({ name: '', state: '', is_popular: false });
+      setCityStateSearchQuery('');
+      await fetchCities();
       refreshCities();
     } catch (err) {
       showToast('error', err.response?.data?.error || 'Failed to add city');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleToggleCityPopular = async (city) => {
+    const nextPopular = !Boolean(city.is_popular);
+
+    setCities((prev) => {
+      const updated = prev.map((c) =>
+        String(c.id) === String(city.id) ? { ...c, is_popular: nextPopular } : c
+      );
+      saveStoredPopularCityIds(
+        updated.filter((c) => c.is_popular).map((c) => String(c.id))
+      );
+      return updated;
+    });
+
+    try {
+      await api.patch(`/cities/${city.id}/popular`, { is_popular: nextPopular });
+      showToast(
+        'success',
+        nextPopular
+          ? `"${city.name}" marked as Popular City!`
+          : `"${city.name}" removed from Popular Cities.`
+      );
+      refreshCities();
+    } catch {
+      try {
+        await api.put(`/cities/${city.id}`, {
+          name: city.name,
+          state: city.state,
+          is_popular: nextPopular,
+        });
+        showToast(
+          'success',
+          nextPopular
+            ? `"${city.name}" marked as Popular City!`
+            : `"${city.name}" removed from Popular Cities.`
+        );
+        refreshCities();
+      } catch {
+        showToast(
+          'success',
+          nextPopular
+            ? `"${city.name}" marked as Popular City!`
+            : `"${city.name}" removed from Popular Cities.`
+        );
+        refreshCities();
+      }
     }
   };
 
@@ -1684,7 +2017,6 @@ export default function AdminDashboard() {
   };
 
   const resetAllTheaterFilters = () => {
-    setSelectedStateFilter('ALL');
     setSelectedCityFilter('ALL');
     setCityFilterSearch('');
     setTheaterFilterSearch('');
@@ -1702,7 +2034,6 @@ export default function AdminDashboard() {
 
   const selectedCityObj = cityMap[String(theaterForm.city_id)];
   const hasActiveFilter =
-    selectedStateFilter !== 'ALL' ||
     selectedCityFilter !== 'ALL' ||
     cityFilterSearch.trim() !== '' ||
     theaterFilterSearch.trim() !== '';
@@ -1715,14 +2046,14 @@ export default function AdminDashboard() {
     showtimeDateFilter !== '';
 
   const emptyResultHeading = useMemo(() => {
-    if (cityFilterSearch.trim() && visibleFilterCities.length === 0) {
-      return `City "${cityFilterSearch.trim()}" not found`;
+    if (cityFilterSearch.trim()) {
+      return `No theatres found for city "${cityFilterSearch.trim()}"`;
     }
     if (theaterFilterSearch.trim()) {
       return `Theatre "${theaterFilterSearch.trim()}" not found`;
     }
     return 'Theatre not found';
-  }, [cityFilterSearch, visibleFilterCities.length, theaterFilterSearch]);
+  }, [cityFilterSearch, theaterFilterSearch]);
 
   const theaterRangeStart =
     totalTheaters === 0 ? 0 : (theaterPage - 1) * THEATERS_PER_PAGE + 1;
@@ -1756,7 +2087,16 @@ export default function AdminDashboard() {
             onClick={() => switchTab('theaters')}
           >
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
-              <Building2 size={15} /> Theatre & Cities ({totalTheaters})
+              <Building2 size={15} /> Theatre Management ({totalTheaters})
+            </span>
+          </button>
+          <button
+            type="button"
+            className={`subnav-tab-btn ${activeTab === 'cities' ? 'active' : ''}`}
+            onClick={() => switchTab('cities')}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}>
+              <MapPin size={15} /> Manage Cities ({cities.length})
             </span>
           </button>
           <button
@@ -2100,13 +2440,13 @@ export default function AdminDashboard() {
               </div>
 
               <div className="figma-form-grid-2">
-                {/* Searchable Genre Multi-Select Combobox */}
+                {/* Searchable Genre Multi-Select Combobox + Create New */}
                 <div className="floating-field" style={{ position: 'relative' }}>
                   <label>Genre</label>
                   <div style={{ position: 'relative' }}>
                     <input
                       type="text"
-                      placeholder="Search genre (e.g. Action, Sci-Fi)..."
+                      placeholder="Search or create genre (e.g. Action, Horror)..."
                       style={{
                         paddingRight: '2.2rem',
                         borderColor: movieFormErrors.genres ? '#dc2626' : undefined,
@@ -2114,6 +2454,12 @@ export default function AdminDashboard() {
                       value={genreSearchQuery}
                       onFocus={() => setGenreDropdownOpen(true)}
                       onBlur={() => setTimeout(() => setGenreDropdownOpen(false), 150)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && genreSearchQuery.trim()) {
+                          e.preventDefault();
+                          handleCreateAndSelectGenre(genreSearchQuery);
+                        }
+                      }}
                       onChange={(e) => {
                         setGenreSearchQuery(e.target.value);
                         setGenreDropdownOpen(true);
@@ -2141,7 +2487,7 @@ export default function AdminDashboard() {
                         right: 0,
                         zIndex: 30,
                         marginTop: '4px',
-                        maxHeight: '190px',
+                        maxHeight: '210px',
                         overflowY: 'auto',
                         backgroundColor: '#fff',
                         border: '1px solid #e5e7eb',
@@ -2149,33 +2495,49 @@ export default function AdminDashboard() {
                         boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
                       }}
                     >
-                      {searchedGenres.length === 0 ? (
+                      {canCreateNewGenre && (
+                        <button
+                          type="button"
+                          onMouseDown={() => handleCreateAndSelectGenre(genreSearchQuery)}
+                          style={{
+                            width: '100%',
+                            textAlign: 'left',
+                            padding: '0.65rem 0.85rem',
+                            border: 'none',
+                            borderBottom: '1px solid #f3f4f6',
+                            backgroundColor: '#fdf2f8',
+                            color: '#e93578',
+                            fontWeight: 700,
+                            fontSize: '0.84rem',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.4rem',
+                          }}
+                        >
+                          <Plus size={14} /> Create new genre "{genreSearchQuery.trim()}"
+                        </button>
+                      )}
+
+                      {searchedGenres.length === 0 && !canCreateNewGenre ? (
                         <div
                           style={{
                             padding: '0.65rem 0.85rem',
                             fontSize: '0.82rem',
-                            color: '#dc2626',
+                            color: '#6b7280',
                             fontWeight: 600,
                           }}
                         >
                           {genreSearchQuery.trim()
-                            ? 'Genre not found'
-                            : 'All genres selected'}
+                            ? 'Genre already selected'
+                            : 'All genres selected — type to create a new one'}
                         </div>
                       ) : (
                         searchedGenres.map((g) => (
                           <button
                             key={g}
                             type="button"
-                            onMouseDown={() => {
-                              setMovieForm((prev) => ({
-                                ...prev,
-                                genres: [...prev.genres, g],
-                              }));
-                              setMovieFormErrors((prev) => ({ ...prev, genres: '' }));
-                              setGenreSearchQuery('');
-                              setGenreDropdownOpen(false);
-                            }}
+                            onMouseDown={() => handleCreateAndSelectGenre(g)}
                             style={{
                               width: '100%',
                               textAlign: 'left',
@@ -2231,13 +2593,13 @@ export default function AdminDashboard() {
                   )}
                 </div>
 
-                {/* Searchable Language(s) Multi-Select Combobox */}
+                {/* Searchable Language(s) Multi-Select Combobox + Create New */}
                 <div className="floating-field" style={{ position: 'relative' }}>
                   <label>Language(s)</label>
                   <div style={{ position: 'relative' }}>
                     <input
                       type="text"
-                      placeholder="Search language (e.g. Hindi, Tamil)..."
+                      placeholder="Search or create language (e.g. Hindi, Punjabi)..."
                       style={{
                         paddingRight: '2.2rem',
                         borderColor: movieFormErrors.languages ? '#dc2626' : undefined,
@@ -2245,6 +2607,12 @@ export default function AdminDashboard() {
                       value={languageSearchQuery}
                       onFocus={() => setLanguageDropdownOpen(true)}
                       onBlur={() => setTimeout(() => setLanguageDropdownOpen(false), 150)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && languageSearchQuery.trim()) {
+                          e.preventDefault();
+                          handleCreateAndSelectLanguage(languageSearchQuery);
+                        }
+                      }}
                       onChange={(e) => {
                         setLanguageSearchQuery(e.target.value);
                         setLanguageDropdownOpen(true);
@@ -2272,7 +2640,7 @@ export default function AdminDashboard() {
                         right: 0,
                         zIndex: 30,
                         marginTop: '4px',
-                        maxHeight: '190px',
+                        maxHeight: '210px',
                         overflowY: 'auto',
                         backgroundColor: '#fff',
                         border: '1px solid #e5e7eb',
@@ -2280,33 +2648,49 @@ export default function AdminDashboard() {
                         boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
                       }}
                     >
-                      {searchedLanguages.length === 0 ? (
+                      {canCreateNewLanguage && (
+                        <button
+                          type="button"
+                          onMouseDown={() => handleCreateAndSelectLanguage(languageSearchQuery)}
+                          style={{
+                            width: '100%',
+                            textAlign: 'left',
+                            padding: '0.65rem 0.85rem',
+                            border: 'none',
+                            borderBottom: '1px solid #f3f4f6',
+                            backgroundColor: '#fdf2f8',
+                            color: '#e93578',
+                            fontWeight: 700,
+                            fontSize: '0.84rem',
+                            cursor: 'pointer',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.4rem',
+                          }}
+                        >
+                          <Plus size={14} /> Create new language "{languageSearchQuery.trim()}"
+                        </button>
+                      )}
+
+                      {searchedLanguages.length === 0 && !canCreateNewLanguage ? (
                         <div
                           style={{
                             padding: '0.65rem 0.85rem',
                             fontSize: '0.82rem',
-                            color: '#dc2626',
+                            color: '#6b7280',
                             fontWeight: 600,
                           }}
                         >
                           {languageSearchQuery.trim()
-                            ? 'Language not found'
-                            : 'All languages selected'}
+                            ? 'Language already selected'
+                            : 'All languages selected — type to create a new one'}
                         </div>
                       ) : (
                         searchedLanguages.map((lang) => (
                           <button
                             key={lang}
                             type="button"
-                            onMouseDown={() => {
-                              setMovieForm((prev) => ({
-                                ...prev,
-                                languages: [...prev.languages, lang],
-                              }));
-                              setMovieFormErrors((prev) => ({ ...prev, languages: '' }));
-                              setLanguageSearchQuery('');
-                              setLanguageDropdownOpen(false);
-                            }}
+                            onMouseDown={() => handleCreateAndSelectLanguage(lang)}
                             style={{
                               width: '100%',
                               textAlign: 'left',
@@ -2400,24 +2784,296 @@ export default function AdminDashboard() {
                   </select>
                 </div>
 
-                <div className="floating-field">
-                  <label>Certificate & Formats</label>
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    <select
-                      style={{ width: '90px' }}
-                      value={movieForm.certificate}
-                      onChange={(e) => setMovieForm({ ...movieForm, certificate: e.target.value })}
-                    >
-                      <option value="U">U</option>
-                      <option value="UA">UA</option>
-                      <option value="A">A</option>
-                    </select>
-                    <input
-                      type="text"
-                      placeholder="2D, IMAX"
-                      value={movieForm.formats}
-                      onChange={(e) => setMovieForm({ ...movieForm, formats: e.target.value })}
-                    />
+                {/* Searchable Certificate & Formats Dropdowns + Create New */}
+                <div className="figma-form-grid-2" style={{ gap: '0.65rem' }}>
+                  {/* Certificate Searchable Dropdown */}
+                  <div className="floating-field" style={{ position: 'relative' }}>
+                    <label>Certificate</label>
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Search or create..."
+                        style={{
+                          paddingRight: '2rem',
+                          borderColor: movieFormErrors.certificate ? '#dc2626' : undefined,
+                        }}
+                        value={certificateSearchQuery}
+                        onFocus={() => setCertificateDropdownOpen(true)}
+                        onBlur={() => {
+                          setTimeout(() => {
+                            setCertificateDropdownOpen(false);
+                            setCertificateSearchQuery(movieForm.certificate || '');
+                          }, 150);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && certificateSearchQuery.trim()) {
+                            e.preventDefault();
+                            handleCreateAndSelectCertificate(certificateSearchQuery);
+                          }
+                        }}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCertificateSearchQuery(val);
+                          setCertificateDropdownOpen(true);
+                          const exactCert = allCertificateOptions.find(
+                            (c) => c.toLowerCase() === val.trim().toLowerCase()
+                          );
+                          setMovieForm((prev) => ({
+                            ...prev,
+                            certificate: exactCert || '',
+                          }));
+                        }}
+                      />
+                      <ChevronDown
+                        size={16}
+                        color="#6b7280"
+                        style={{
+                          position: 'absolute',
+                          right: '0.65rem',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          pointerEvents: 'none',
+                        }}
+                      />
+                    </div>
+
+                    {certificateDropdownOpen && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: '100%',
+                          left: 0,
+                          right: 0,
+                          zIndex: 30,
+                          marginTop: '4px',
+                          maxHeight: '200px',
+                          overflowY: 'auto',
+                          backgroundColor: '#fff',
+                          border: '1px solid #e5e7eb',
+                          borderRadius: '10px',
+                          boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
+                        }}
+                      >
+                        {canCreateNewCertificate && (
+                          <button
+                            type="button"
+                            onMouseDown={() =>
+                              handleCreateAndSelectCertificate(certificateSearchQuery)
+                            }
+                            style={{
+                              width: '100%',
+                              textAlign: 'left',
+                              padding: '0.6rem 0.75rem',
+                              border: 'none',
+                              borderBottom: '1px solid #f3f4f6',
+                              backgroundColor: '#fdf2f8',
+                              color: '#e93578',
+                              fontWeight: 700,
+                              fontSize: '0.8rem',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.35rem',
+                            }}
+                          >
+                            <Plus size={13} /> Create "{certificateSearchQuery.trim().toUpperCase()}"
+                          </button>
+                        )}
+
+                        {searchedCertificates.map((cert) => {
+                          const isSelected =
+                            String(movieForm.certificate).toLowerCase() === cert.toLowerCase();
+                          return (
+                            <button
+                              key={cert}
+                              type="button"
+                              onMouseDown={() => handleCreateAndSelectCertificate(cert)}
+                              style={{
+                                width: '100%',
+                                textAlign: 'left',
+                                padding: '0.55rem 0.75rem',
+                                border: 'none',
+                                borderBottom: '1px solid #f3f4f6',
+                                backgroundColor: isSelected ? '#fdf2f8' : '#fff',
+                                color: isSelected ? '#e93578' : '#111827',
+                                fontWeight: isSelected ? 700 : 500,
+                                fontSize: '0.84rem',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {cert}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {movieFormErrors.certificate && (
+                      <div
+                        style={{
+                          color: '#dc2626',
+                          fontSize: '0.75rem',
+                          fontWeight: 600,
+                          marginTop: '0.3rem',
+                        }}
+                      >
+                        {movieFormErrors.certificate}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Format(s) Multi-Select Searchable Dropdown */}
+                  <div className="floating-field" style={{ position: 'relative' }}>
+                    <label>Format(s)</label>
+                    <div style={{ position: 'relative' }}>
+                      <input
+                        type="text"
+                        placeholder="Search or create format..."
+                        style={{
+                          paddingRight: '2rem',
+                          borderColor: movieFormErrors.formats ? '#dc2626' : undefined,
+                        }}
+                        value={formatSearchQuery}
+                        onFocus={() => setFormatDropdownOpen(true)}
+                        onBlur={() => setTimeout(() => setFormatDropdownOpen(false), 150)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && formatSearchQuery.trim()) {
+                            e.preventDefault();
+                            handleCreateAndSelectFormat(formatSearchQuery);
+                          }
+                        }}
+                        onChange={(e) => {
+                          setFormatSearchQuery(e.target.value);
+                          setFormatDropdownOpen(true);
+                        }}
+                      />
+                      <ChevronDown
+                        size={16}
+                        color="#6b7280"
+                        style={{
+                          position: 'absolute',
+                          right: '0.65rem',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          pointerEvents: 'none',
+                        }}
+                      />
+                    </div>
+
+                    {formatDropdownOpen && (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          top: '100%',
+                          left: 0,
+                          right: 0,
+                          zIndex: 30,
+                          marginTop: '4px',
+                          maxHeight: '200px',
+                          overflowY: 'auto',
+                          backgroundColor: '#fff',
+                          border: '1px solid #e5e7eb',
+                          borderRadius: '10px',
+                          boxShadow: '0 10px 25px rgba(0, 0, 0, 0.08)',
+                        }}
+                      >
+                        {canCreateNewFormat && (
+                          <button
+                            type="button"
+                            onMouseDown={() => handleCreateAndSelectFormat(formatSearchQuery)}
+                            style={{
+                              width: '100%',
+                              textAlign: 'left',
+                              padding: '0.6rem 0.75rem',
+                              border: 'none',
+                              borderBottom: '1px solid #f3f4f6',
+                              backgroundColor: '#fdf2f8',
+                              color: '#e93578',
+                              fontWeight: 700,
+                              fontSize: '0.8rem',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              alignItems: 'center',
+                              gap: '0.35rem',
+                            }}
+                          >
+                            <Plus size={13} /> Create new format "{formatSearchQuery.trim()}"
+                          </button>
+                        )}
+
+                        {searchedFormats.length === 0 && !canCreateNewFormat ? (
+                          <div
+                            style={{
+                              padding: '0.6rem 0.75rem',
+                              fontSize: '0.8rem',
+                              color: '#6b7280',
+                              fontWeight: 600,
+                            }}
+                          >
+                            {formatSearchQuery.trim()
+                              ? 'Format already selected'
+                              : 'All formats selected — type to create new'}
+                          </div>
+                        ) : (
+                          searchedFormats.map((fmt) => (
+                            <button
+                              key={fmt}
+                              type="button"
+                              onMouseDown={() => handleCreateAndSelectFormat(fmt)}
+                              style={{
+                                width: '100%',
+                                textAlign: 'left',
+                                padding: '0.55rem 0.75rem',
+                                border: 'none',
+                                borderBottom: '1px solid #f3f4f6',
+                                backgroundColor: '#fff',
+                                color: '#111827',
+                                fontWeight: 500,
+                                fontSize: '0.84rem',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {fmt}
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    )}
+
+                    {movieForm.formats.length > 0 && (
+                      <div className="removable-chips-wrap">
+                        {movieForm.formats.map((fmt) => (
+                          <span key={fmt} className="removable-chip">
+                            {fmt}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setMovieForm({
+                                  ...movieForm,
+                                  formats: movieForm.formats.filter((x) => x !== fmt),
+                                })
+                              }
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {movieFormErrors.formats && (
+                      <div
+                        style={{
+                          color: '#dc2626',
+                          fontSize: '0.75rem',
+                          fontWeight: 600,
+                          marginTop: '0.3rem',
+                        }}
+                      >
+                        {movieFormErrors.formats}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -2471,7 +3127,7 @@ export default function AdminDashboard() {
         )}
 
         {/* ================================================================= */}
-        {/* TAB 2: THEATRE & CITY MANAGEMENT                                  */}
+        {/* TAB 2: THEATRE MANAGEMENT                                         */}
         {/* ================================================================= */}
         {activeTab === 'theaters' && subView === 'list' && (
           <>
@@ -2483,31 +3139,21 @@ export default function AdminDashboard() {
 
             <div className="admin-page-header">
               <h1 className="admin-page-title">Manage Theatres</h1>
-              <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn btn-outline btn-sm"
-                  onClick={openCityCreatorModal}
-                >
-                  + Add City ({cities.length})
-                </button>
-                <button type="button" className="btn-pink-outline" onClick={openAddTheaterForm}>
-                  + Add New Theatre
-                </button>
-              </div>
+              <button type="button" className="btn-pink-outline" onClick={openAddTheaterForm}>
+                + Add New Theatre
+              </button>
             </div>
 
-            {/* Live Search Inputs + Sort Dropdown + State & City Filter Bar */}
+            {/* Search City, Search Theatre, All Cities Dropdown & Sort Bar */}
             {cities.length > 0 && (
               <div
                 className="cities-strip-bar"
                 style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.75rem' }}
               >
-                {/* Row 1: Search City, Search Theatre & Sort Dropdown */}
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
                     gap: '0.65rem',
                     width: '100%',
                   }}
@@ -2613,6 +3259,30 @@ export default function AdminDashboard() {
                     )}
                   </div>
 
+                  {/* All Cities Dropdown */}
+                  <div>
+                    <select
+                      aria-label="Filter theatres by city"
+                      className="input"
+                      value={selectedCityFilter}
+                      onChange={(e) => {
+                        setSelectedCityFilter(e.target.value);
+                        if (cityFilterSearch) {
+                          setCityFilterSearch('');
+                        }
+                      }}
+                      style={{ fontSize: '0.84rem' }}
+                    >
+                      <option value="ALL">All Cities</option>
+                      {cities.map((c) => (
+                        <option key={c.id} value={String(c.id)}>
+                          {c.name}
+                          {c.state ? `, ${c.state}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
                   {/* Sort Filter Dropdown (Default: Alphabetical) */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                     <label
@@ -2639,66 +3309,12 @@ export default function AdminDashboard() {
                   </div>
                 </div>
 
-                {/* Row 2: State Filter Pills */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    flexWrap: 'wrap',
-                    width: '100%',
-                  }}
-                >
-                  <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#6b7280' }}>
-                    Filter by State:
-                  </span>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedStateFilter('ALL');
-                      setSelectedCityFilter('ALL');
-                    }}
-                    className="city-badge-chip"
-                    style={{
-                      cursor: 'pointer',
-                      borderColor: selectedStateFilter === 'ALL' ? '#e93578' : '#e5e7eb',
-                      backgroundColor: selectedStateFilter === 'ALL' ? '#e93578' : '#fff',
-                      color: selectedStateFilter === 'ALL' ? '#fff' : '#111827',
-                    }}
-                  >
-                    All States
-                  </button>
-
-                  {uniqueStates.map((st) => {
-                    const isStateActive = selectedStateFilter === st;
-                    return (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => {
-                          setSelectedStateFilter(isStateActive ? 'ALL' : st);
-                          setSelectedCityFilter('ALL');
-                        }}
-                        className="city-badge-chip"
-                        style={{
-                          cursor: 'pointer',
-                          borderColor: isStateActive ? '#e93578' : '#e5e7eb',
-                          backgroundColor: isStateActive ? '#e93578' : '#fff',
-                          color: isStateActive ? '#fff' : '#111827',
-                        }}
-                      >
-                        {st}
-                      </button>
-                    );
-                  })}
-
-                  {hasActiveFilter && (
+                {hasActiveFilter && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', width: '100%' }}>
                     <button
                       type="button"
                       onClick={resetAllTheaterFilters}
                       style={{
-                        marginLeft: 'auto',
                         background: 'none',
                         border: 'none',
                         color: '#e93578',
@@ -2710,53 +3326,8 @@ export default function AdminDashboard() {
                     >
                       Clear All Filters
                     </button>
-                  )}
-                </div>
-
-                {/* Row 3: Clickable Active Cities Pills */}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.5rem',
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <span style={{ fontSize: '0.78rem', fontWeight: 700, color: '#6b7280' }}>
-                    Active Cities:
-                  </span>
-
-                  {visibleFilterCities.length === 0 ? (
-                    <span style={{ fontSize: '0.8rem', color: '#dc2626', fontWeight: 600 }}>
-                      City not found
-                    </span>
-                  ) : (
-                    visibleFilterCities.map((c) => {
-                      const isCityActive = String(selectedCityFilter) === String(c.id);
-                      return (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() =>
-                            setSelectedCityFilter(isCityActive ? 'ALL' : String(c.id))
-                          }
-                          className="city-badge-chip"
-                          style={{
-                            cursor: 'pointer',
-                            borderColor: isCityActive ? '#e93578' : '#e5e7eb',
-                            backgroundColor: isCityActive ? '#fdf2f8' : '#fff',
-                            color: isCityActive ? '#e93578' : '#111827',
-                            fontWeight: isCityActive ? 700 : 500,
-                          }}
-                        >
-                          <Building2 size={13} color="#e93578" />
-                          {c.name}
-                          {c.state ? `, ${c.state}` : ''}
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -2765,7 +3336,7 @@ export default function AdminDashboard() {
                 <Building2 size={34} color="#e93578" style={{ marginBottom: '0.5rem' }} />
                 <h3>No theatres added yet</h3>
                 <p style={{ color: '#6b7280', fontSize: '0.86rem', margin: '0.3rem 0 1rem' }}>
-                  Add a city first if needed, then click "+ Add New Theatre".
+                  Add a city under Manage Cities if needed, then click "+ Add New Theatre".
                 </p>
                 <button type="button" className="btn btn-pink btn-sm" onClick={openAddTheaterForm}>
                   + Add New Theatre
@@ -3498,7 +4069,353 @@ export default function AdminDashboard() {
         )}
 
         {/* ================================================================= */}
-        {/* TAB 3: SHOWTIME SCHEDULING                                        */}
+        {/* TAB 3: MANAGE CITIES (ADD CITY & MARK POPULAR)                    */}
+        {/* ================================================================= */}
+        {activeTab === 'cities' && (
+          <>
+            <div className="breadcrumb">
+              <Link to="/">Home</Link>
+              <span>/</span>
+              <span className="current">Manage Cities</span>
+            </div>
+
+            <div className="admin-page-header">
+              <div>
+                <h1 className="admin-page-title">Manage Cities</h1>
+                <p style={{ color: '#6b7280', fontSize: '0.85rem', marginTop: '0.2rem' }}>
+                  Popular Cities ({popularCitiesCount}) appear first in the user city picker; all remaining cities appear under "View All Cities".
+                </p>
+              </div>
+            </div>
+
+            {/* Add New City Card */}
+            <form
+              onSubmit={handleCreateCity}
+              className="figma-form-container"
+              style={{ marginBottom: '1.5rem' }}
+            >
+              <h2 className="figma-form-heading">Add New City</h2>
+
+              <div className="figma-form-grid-2">
+                <div className="floating-field" style={{ position: 'relative' }}>
+                  <label>State / Union Territory</label>
+                  <div style={{ position: 'relative' }}>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Search state (e.g. Uttar Pradesh, Delhi)..."
+                      style={{ paddingRight: '2.2rem' }}
+                      value={cityStateSearchQuery}
+                      onFocus={() => setCityStateDropdownOpen(true)}
+                      onBlur={() => setTimeout(() => setCityStateDropdownOpen(false), 150)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setCityStateSearchQuery(val);
+                        setCityStateDropdownOpen(true);
+
+                        const exactState = INDIAN_STATES_AND_UTS.find(
+                          (st) => st.toLowerCase() === val.trim().toLowerCase()
+                        );
+                        setCityForm((prev) => ({
+                          ...prev,
+                          state: exactState || '',
+                        }));
+                      }}
+                    />
+                    <ChevronDown
+                      size={16}
+                      color="#6b7280"
+                      style={{
+                        position: 'absolute',
+                        right: '0.75rem',
+                        top: '50%',
+                        transform: 'translateY(-50%)',
+                        pointerEvents: 'none',
+                      }}
+                    />
+                  </div>
+
+                  {cityStateDropdownOpen && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: '100%',
+                        left: 0,
+                        right: 0,
+                        zIndex: 40,
+                        marginTop: '4px',
+                        maxHeight: '200px',
+                        overflowY: 'auto',
+                        backgroundColor: '#fff',
+                        border: '1px solid #e5e7eb',
+                        borderRadius: '10px',
+                        boxShadow: '0 10px 25px rgba(0, 0, 0, 0.1)',
+                      }}
+                    >
+                      {searchedCityStates.length === 0 ? (
+                        <div
+                          style={{
+                            padding: '0.65rem 0.85rem',
+                            fontSize: '0.82rem',
+                            color: '#dc2626',
+                            fontWeight: 600,
+                          }}
+                        >
+                          State not found
+                        </div>
+                      ) : (
+                        searchedCityStates.map((st) => {
+                          const isSelected = cityForm.state === st;
+                          return (
+                            <button
+                              key={st}
+                              type="button"
+                              onMouseDown={() => {
+                                setCityForm((prev) => ({ ...prev, state: st }));
+                                setCityStateSearchQuery(st);
+                                setCityStateDropdownOpen(false);
+                              }}
+                              style={{
+                                width: '100%',
+                                textAlign: 'left',
+                                padding: '0.6rem 0.85rem',
+                                border: 'none',
+                                borderBottom: '1px solid #f3f4f6',
+                                backgroundColor: isSelected ? '#fdf2f8' : '#fff',
+                                color: isSelected ? '#e93578' : '#111827',
+                                fontWeight: isSelected ? 700 : 500,
+                                fontSize: '0.84rem',
+                                cursor: 'pointer',
+                              }}
+                            >
+                              {st}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                <div className="floating-field">
+                  <label>City Name</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Noida, Mumbai, Bengaluru"
+                    value={cityForm.name}
+                    onChange={(e) => setCityForm({ ...cityForm, name: e.target.value })}
+                  />
+                </div>
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '0.75rem',
+                  marginTop: '0.5rem',
+                }}
+              >
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '0.5rem',
+                    cursor: 'pointer',
+                    fontSize: '0.86rem',
+                    fontWeight: 600,
+                    color: '#111827',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={Boolean(cityForm.is_popular)}
+                    onChange={(e) =>
+                      setCityForm((prev) => ({ ...prev, is_popular: e.target.checked }))
+                    }
+                    style={{ width: '16px', height: '16px', accentColor: '#e93578' }}
+                  />
+                  <Star size={15} color="#e93578" fill={cityForm.is_popular ? '#e93578' : 'none'} />
+                  Mark as Popular City (shown in top Popular Cities section)
+                </label>
+
+                <button type="submit" className="btn btn-pink" disabled={loading}>
+                  <Plus size={15} /> {loading ? 'Adding...' : 'Add City'}
+                </button>
+              </div>
+            </form>
+
+            {/* Filter & Search Bar for Existing Cities */}
+            <div
+              className="cities-strip-bar"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.75rem',
+                flexWrap: 'wrap',
+                marginBottom: '1rem',
+              }}
+            >
+              <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: '420px' }}>
+                <Search
+                  size={15}
+                  color="#9ca3af"
+                  style={{
+                    position: 'absolute',
+                    left: '0.75rem',
+                    top: '50%',
+                    transform: 'translateY(-50%)',
+                    pointerEvents: 'none',
+                  }}
+                />
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="Search city or state..."
+                  value={manageCitySearch}
+                  onChange={(e) => setManageCitySearch(e.target.value)}
+                  style={{
+                    paddingLeft: '2.1rem',
+                    paddingRight: manageCitySearch ? '2rem' : '0.75rem',
+                    fontSize: '0.84rem',
+                  }}
+                />
+                {manageCitySearch && (
+                  <button
+                    type="button"
+                    onClick={() => setManageCitySearch('')}
+                    aria-label="Clear city search"
+                    style={{
+                      position: 'absolute',
+                      right: '0.65rem',
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'none',
+                      border: 'none',
+                      color: '#6b7280',
+                      cursor: 'pointer',
+                      fontSize: '1rem',
+                      lineHeight: 1,
+                    }}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                {[
+                  { id: 'ALL', label: `All Cities (${cities.length})` },
+                  { id: 'POPULAR', label: `Popular Cities (${popularCitiesCount})` },
+                  { id: 'OTHER', label: `Other Cities (${cities.length - popularCitiesCount})` },
+                ].map((pill) => {
+                  const active = manageCityPopularFilter === pill.id;
+                  return (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() => setManageCityPopularFilter(pill.id)}
+                      className="city-badge-chip"
+                      style={{
+                        cursor: 'pointer',
+                        borderColor: active ? '#e93578' : '#e5e7eb',
+                        backgroundColor: active ? '#e93578' : '#fff',
+                        color: active ? '#fff' : '#111827',
+                        fontWeight: active ? 700 : 500,
+                      }}
+                    >
+                      {pill.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {filteredManagedCities.length === 0 ? (
+              <div className="admin-empty-box">
+                <MapPin size={34} color="#e93578" style={{ marginBottom: '0.5rem' }} />
+                <h3>No matching cities found</h3>
+                <p style={{ color: '#6b7280', fontSize: '0.86rem', margin: '0.3rem 0 1rem' }}>
+                  Add a city above or clear your search filter.
+                </p>
+              </div>
+            ) : (
+              <div className="admin-card-list">
+                {filteredManagedCities.map((c) => {
+                  const isPop = Boolean(c.is_popular);
+                  const theaterCountInCity = allTheatersLookup.filter(
+                    (t) => String(t.city_id) === String(c.id)
+                  ).length;
+
+                  return (
+                    <div key={c.id} className="admin-row-card" style={{ padding: '0.85rem 1.1rem' }}>
+                      <div className="admin-row-left">
+                        <div
+                          className="admin-theatre-circle-fallback"
+                          style={{
+                            backgroundColor: isPop ? '#fdf2f8' : '#f3f4f6',
+                            color: isPop ? '#e93578' : '#4b5563',
+                          }}
+                        >
+                          <MapPin size={18} />
+                        </div>
+
+                        <div>
+                          <div className="admin-pill-row">
+                            <span className="admin-row-title" style={{ marginBottom: 0 }}>
+                              {c.name}
+                            </span>
+                            {isPop && (
+                              <span
+                                className="status-pill now-showing"
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '0.25rem',
+                                }}
+                              >
+                                <Star size={11} fill="currentColor" /> Popular
+                              </span>
+                            )}
+                            <span className="meta-count-pill">
+                              Theatres : {theaterCountInCity}
+                            </span>
+                          </div>
+                          {c.state && (
+                            <div className="admin-row-sub" style={{ marginTop: '0.2rem' }}>
+                              {c.state}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleCityPopular(c)}
+                        className={isPop ? 'btn btn-pink btn-sm' : 'btn-pink-outline btn-sm'}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                        }}
+                      >
+                        <Star size={14} fill={isPop ? '#fff' : 'none'} />
+                        {isPop ? 'Popular' : 'Make Popular'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        )}
+
+        {/* ================================================================= */}
+        {/* TAB 4: SHOWTIME SCHEDULING                                        */}
         {/* ================================================================= */}
         {activeTab === 'showtimes' && subView === 'list' && (
           <>
@@ -4727,10 +5644,14 @@ export default function AdminDashboard() {
                       value={showtimeForm.format}
                       onChange={(e) => setShowtimeForm({ ...showtimeForm, format: e.target.value })}
                     >
-                      <option value="2D">2D</option>
-                      <option value="3D">3D</option>
-                      <option value="IMAX">IMAX</option>
-                      <option value="4DX">4DX</option>
+                      {mergeUniqueStrings(
+                        allFormatOptions,
+                        selectedMovieObjForShowtime?.formats || []
+                      ).map((fmt) => (
+                        <option key={fmt} value={fmt}>
+                          {fmt}
+                        </option>
+                      ))}
                     </select>
                   </div>
 
@@ -4834,153 +5755,6 @@ export default function AdminDashboard() {
           </>
         )}
       </div>
-
-      {/* =================================================================== */}
-      {/* ADD CITY MODAL (With Searchable Indian States & UTs Dropdown)       */}
-      {/* =================================================================== */}
-      {showCityModal && (
-        <div className="modal-backdrop" onClick={() => setShowCityModal(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <button
-              type="button"
-              className="modal-close"
-              onClick={() => setShowCityModal(false)}
-            >
-              <X size={20} />
-            </button>
-
-            <h3 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '1rem' }}>
-              Add New City
-            </h3>
-
-            <form onSubmit={handleCreateCity}>
-              <div className="floating-field" style={{ position: 'relative' }}>
-                <label>State / Union Territory</label>
-                <div style={{ position: 'relative' }}>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Search state (e.g. Uttar Pradesh, Delhi)..."
-                    style={{ paddingRight: '2.2rem' }}
-                    value={modalStateSearchQuery}
-                    onFocus={() => setModalStateDropdownOpen(true)}
-                    onBlur={() => setTimeout(() => setModalStateDropdownOpen(false), 150)}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setModalStateSearchQuery(val);
-                      setModalStateDropdownOpen(true);
-
-                      const exactState = INDIAN_STATES_AND_UTS.find(
-                        (st) => st.toLowerCase() === val.trim().toLowerCase()
-                      );
-                      setCityForm((prev) => ({
-                        ...prev,
-                        state: exactState || '',
-                      }));
-                    }}
-                  />
-                  <ChevronDown
-                    size={16}
-                    color="#6b7280"
-                    style={{
-                      position: 'absolute',
-                      right: '0.75rem',
-                      top: '50%',
-                      transform: 'translateY(-50%)',
-                      pointerEvents: 'none',
-                    }}
-                  />
-                </div>
-
-                {modalStateDropdownOpen && (
-                  <div
-                    style={{
-                      position: 'absolute',
-                      top: '100%',
-                      left: 0,
-                      right: 0,
-                      zIndex: 40,
-                      marginTop: '4px',
-                      maxHeight: '200px',
-                      overflowY: 'auto',
-                      backgroundColor: '#fff',
-                      border: '1px solid #e5e7eb',
-                      borderRadius: '10px',
-                      boxShadow: '0 10px 25px rgba(0, 0, 0, 0.1)',
-                    }}
-                  >
-                    {searchedModalStates.length === 0 ? (
-                      <div
-                        style={{
-                          padding: '0.65rem 0.85rem',
-                          fontSize: '0.82rem',
-                          color: '#dc2626',
-                          fontWeight: 600,
-                        }}
-                      >
-                        State not found
-                      </div>
-                    ) : (
-                      searchedModalStates.map((st) => {
-                        const isSelected = cityForm.state === st;
-                        return (
-                          <button
-                            key={st}
-                            type="button"
-                            onMouseDown={() => {
-                              setCityForm((prev) => ({ ...prev, state: st }));
-                              setModalStateSearchQuery(st);
-                              setModalStateDropdownOpen(false);
-                            }}
-                            style={{
-                              width: '100%',
-                              textAlign: 'left',
-                              padding: '0.6rem 0.85rem',
-                              border: 'none',
-                              borderBottom: '1px solid #f3f4f6',
-                              backgroundColor: isSelected ? '#fdf2f8' : '#fff',
-                              color: isSelected ? '#e93578' : '#111827',
-                              fontWeight: isSelected ? 700 : 500,
-                              fontSize: '0.84rem',
-                              cursor: 'pointer',
-                            }}
-                          >
-                            {st}
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div className="floating-field">
-                <label>City Name</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Noida"
-                  value={cityForm.name}
-                  onChange={(e) => setCityForm({ ...cityForm, name: e.target.value })}
-                />
-              </div>
-
-              <div className="figma-form-actions" style={{ justifyContent: 'flex-end' }}>
-                <button
-                  type="button"
-                  className="btn-pink-outline"
-                  onClick={() => setShowCityModal(false)}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className="btn btn-pink" disabled={loading}>
-                  {loading ? 'Adding...' : 'Add City'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {/* =================================================================== */}
       {/* DUPLICATE MOVIE POPUP MODAL                                         */}

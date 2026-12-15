@@ -5,6 +5,30 @@ import { createContext, useContext, useState, useEffect, useCallback } from 'rea
 import api from '../api/axios';
 
 const CityContext = createContext(null);
+const POPULAR_CITIES_STORAGE_KEY = 'gms_popular_city_ids_v1';
+
+const normalizeCityList = (rawList) => {
+  let storedPopularIds = null;
+  try {
+    const raw = localStorage.getItem(POPULAR_CITIES_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) storedPopularIds = parsed.map(String);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  return (Array.isArray(rawList) ? rawList : []).map((c) => ({
+    ...c,
+    is_popular:
+      typeof c.is_popular === 'boolean'
+        ? c.is_popular
+        : storedPopularIds
+        ? storedPopularIds.includes(String(c.id))
+        : false,
+  }));
+};
 
 export function CityProvider({ children }) {
   const [cities, setCities] = useState([]); //cities=null then holds the list of available cities fetched from the backend
@@ -18,13 +42,15 @@ export function CityProvider({ children }) {
     return api
       .get('/cities')
       .then((res) => {
-        const list = res.data.cities || res.data || [];
+        const rawList = res.data.cities || res.data || [];
+        const list = normalizeCityList(rawList);
         setCities(list);
 
-        // Default to the first city returned by the API (index 0) if none is saved yet
+        // Default to the first popular city (or index 0) if none is saved yet
         if (!localStorage.getItem('selectedCity') && list.length > 0) {
-          setSelectedCity(list[0]);
-          localStorage.setItem('selectedCity', JSON.stringify(list[0]));
+          const defaultCity = list.find((c) => c.is_popular) || list[0];
+          setSelectedCity(defaultCity);
+          localStorage.setItem('selectedCity', JSON.stringify(defaultCity));
         }
       })
       .catch((err) => console.log('Failed to load cities:', err));
