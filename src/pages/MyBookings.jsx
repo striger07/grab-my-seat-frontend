@@ -116,6 +116,15 @@ export default function MyBookings({ defaultTab = 'history' }) {
       }
     });
 
+    const getStartTs = (item) => {
+      const raw = item.start_time || item.showtime?.start_time;
+      const ts = raw ? new Date(raw).getTime() : 0;
+      return Number.isNaN(ts) ? 0 : ts;
+    };
+
+    upcoming.sort((a, b) => getStartTs(a) - getStartTs(b));
+    past.sort((a, b) => getStartTs(b) - getStartTs(a));
+
     return { upcomingBookings: upcoming, pastBookings: past };
   }, [bookings, nowTs]);
 
