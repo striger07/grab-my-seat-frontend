@@ -374,6 +374,14 @@ export default function MyBookings({ defaultTab = 'history' }) {
   const selectedTicketId = selectedTicket
     ? selectedTicket.booking_id || selectedTicket.id
     : null;
+  const selectedTicketRef = selectedTicket
+    ? selectedTicket.payment_ref || selectedTicket.booking_id || selectedTicket.id
+    : '';
+  const selectedTicketQrUrl = selectedTicketRef
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=4&color=111827&bgcolor=ffffff&data=${encodeURIComponent(
+        `${window.location.origin}/ticket/${encodeURIComponent(selectedTicketRef)}`
+      )}`
+    : '';
   const selectedTicketPoster = selectedTicket
     ? selectedTicket.poster_url || selectedTicket.movie?.poster_url || ''
     : '';
@@ -1064,10 +1072,24 @@ export default function MyBookings({ defaultTab = 'history' }) {
                 ))}
               </div>
 
-              <div
-                className="barcode-lines-horizontal"
-                style={{ maxWidth: '210px', margin: '0 auto 0.5rem', opacity: 0.75 }}
+              <img
+                src={selectedTicketQrUrl}
+                alt={`Scan QR to open ticket ${selectedTicketRef}`}
+                style={{
+                  width: '124px',
+                  height: '124px',
+                  margin: '0 auto 0.45rem',
+                  display: 'block',
+                  padding: '6px',
+                  borderRadius: '10px',
+                  border: '1px solid #e5e7eb',
+                  backgroundColor: '#ffffff',
+                }}
               />
+
+              <div style={{ fontSize: '0.68rem', color: '#6b7280', marginBottom: '0.4rem' }}>
+                Scan QR to open e-ticket
+              </div>
 
               <div
                 style={{
@@ -1077,8 +1099,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
                   letterSpacing: '0.8px',
                 }}
               >
-                BOOKING ID:{' '}
-                {selectedTicket.payment_ref || selectedTicket.booking_id || selectedTicket.id}
+                BOOKING ID: {selectedTicketRef}
               </div>
             </div>
 

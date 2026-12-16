@@ -1,7 +1,13 @@
 import axios from 'axios'
 //
+const envBaseUrl = import.meta.env.VITE_API_BASE_URL || '';
+const resolvedBaseUrl =
+    typeof window !== 'undefined' && envBaseUrl.includes('localhost')
+        ? envBaseUrl.replace('localhost', window.location.hostname)
+        : envBaseUrl || (typeof window !== 'undefined' ? `http://${window.location.hostname}:8080/api/v1` : '');
+
 const api=axios.create({
-    baseURL:import.meta.env.VITE_API_BASE_URL, //gets server url from env
+    baseURL:resolvedBaseUrl, //gets server url from env
     headers:{
         'Content-Type':'application/json',
     },

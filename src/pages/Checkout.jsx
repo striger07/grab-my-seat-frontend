@@ -552,6 +552,12 @@ export default function Checkout() {
         })
       : '-';
 
+    const ticketRef = confirmedData.payment_ref || confirmedData.id;
+    const ticketRedirectUrl = `${window.location.origin}/ticket/${encodeURIComponent(ticketRef)}`;
+    const ticketQrUrl = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&margin=4&color=111827&bgcolor=ffffff&data=${encodeURIComponent(
+      ticketRedirectUrl
+    )}`;
+
     return (
       <div className="container" style={{ paddingTop: '2rem', paddingBottom: '3rem' }}>
         <div style={{ textAlign: 'center', marginBottom: '1.5rem' }}>
@@ -768,7 +774,7 @@ export default function Checkout() {
             />
           </div>
 
-          {/* Center Seat Badges, Barcode & Booking ID */}
+          {/* Center Seat Badges, Redirect QR Code & Booking ID */}
           <div style={{ textAlign: 'center', padding: '0.85rem 1.25rem 1.15rem' }}>
             {seatTiersList && (
               <div
@@ -812,10 +818,24 @@ export default function Checkout() {
               ))}
             </div>
 
-            <div
-              className="barcode-lines-horizontal"
-              style={{ maxWidth: '170px', margin: '0 auto 0.55rem' }}
+            <img
+              src={ticketQrUrl}
+              alt={`Scan QR to open ticket ${ticketRef}`}
+              style={{
+                width: '124px',
+                height: '124px',
+                margin: '0 auto 0.45rem',
+                display: 'block',
+                padding: '6px',
+                borderRadius: '10px',
+                border: '1px solid #e5e7eb',
+                backgroundColor: '#ffffff',
+              }}
             />
+
+            <div style={{ fontSize: '0.68rem', color: '#6b7280', marginBottom: '0.4rem' }}>
+              Scan QR to open e-ticket
+            </div>
 
             <div
               style={{
@@ -825,7 +845,7 @@ export default function Checkout() {
                 letterSpacing: '0.4px',
               }}
             >
-              BOOKING ID: {confirmedData.payment_ref}
+              BOOKING ID: {ticketRef}
             </div>
           </div>
 

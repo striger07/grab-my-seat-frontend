@@ -8,6 +8,7 @@ import TheatreSelection from './pages/TheatreSelection';
 import SeatSelection from './pages/SeatSelection';
 import Checkout from './pages/Checkout';
 import MyBookings from './pages/MyBookings';
+import TicketView from './pages/TicketView';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import { useAuth } from './context/AuthContext';
@@ -58,6 +59,7 @@ export default function App() {
           <Route path="/movies/:id" element={<MovieDetails />} />
           <Route path="/movies/:id/showtimes" element={<TheatreSelection />} />
           <Route path="/showtimes/:id/seats" element={<SeatSelection />} />
+          <Route path="/ticket/:ref" element={<TicketView />} />
           <Route
             path="/checkout/:bookingId"
             element={
