@@ -14,6 +14,8 @@ import {
 import api from '../api/axios';
 import { useAuth } from '../context/AuthContext';
 
+const CANCEL_CUTOFF_MS = 10 * 60 * 1000;
+
 export default function MyBookings({ defaultTab = 'history' }) {
   const auth = useAuth();
   const { user, logout } = auth;
@@ -27,6 +29,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
   const [loading, setLoading] = useState(true);
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [brokenImages, setBrokenImages] = useState({});
+  const [nowTs, setNowTs] = useState(() => Date.now());
 
   // Editable Profile State
   const [fullName, setFullName] = useState('');
@@ -49,6 +52,13 @@ export default function MyBookings({ defaultTab = 'history' }) {
     bannerTimerRef.current = setTimeout(() => {
       setBanner({ type: '', text: '' });
     }, 5000);
+  }, []);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      setNowTs(Date.now());
+    }, 15000);
+    return () => clearInterval(interval);
   }, []);
 
   useEffect(() => {
@@ -87,7 +97,6 @@ export default function MyBookings({ defaultTab = 'history' }) {
   }, [fetchBookings]);
 
   const { upcomingBookings, pastBookings } = useMemo(() => {
-    const now = Date.now();
     const upcoming = [];
     const past = [];
 
@@ -100,7 +109,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
         : startTs + 2 * 60 * 60 * 1000;
       const status = String(b.status || '').toUpperCase();
 
-      if (cutoffTs >= now && status === 'CONFIRMED') {
+      if (cutoffTs >= nowTs && status === 'CONFIRMED') {
         upcoming.push(b);
       } else {
         past.push(b);
@@ -108,7 +117,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
     });
 
     return { upcomingBookings: upcoming, pastBookings: past };
-  }, [bookings]);
+  }, [bookings, nowTs]);
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
@@ -236,7 +245,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
 
   const getReminderLabel = (startTime) => {
     if (!startTime) return null;
-    const diffMs = new Date(startTime).getTime() - Date.now();
+    const diffMs = new Date(startTime).getTime() - nowTs;
     if (diffMs <= 0) return 'Show in progress';
 
     const totalHours = Math.floor(diffMs / (1000 * 60 * 60));
@@ -251,6 +260,13 @@ export default function MyBookings({ defaultTab = 'history' }) {
     return `Starts in ${days} day${days > 1 ? 's' : ''}`;
   };
 
+  const isCancelDisabled = (startTime) => {
+    if (!startTime) return false;
+    const startTs = new Date(startTime).getTime();
+    if (Number.isNaN(startTs)) return false;
+    return startTs - nowTs <= CANCEL_CUTOFF_MS;
+  };
+
   const renderBookingRow = (b, isUpcoming = false) => {
     const rowId = b.booking_id || b.id;
     const movieTitle =
@@ -261,6 +277,7 @@ export default function MyBookings({ defaultTab = 'history' }) {
     const startTime = b.start_time || b.showtime?.start_time;
     const status = String(b.status || 'CONFIRMED').toUpperCase();
     const reminderText = isUpcoming ? getReminderLabel(startTime) : null;
+    const cancelLocked = isUpcoming && isCancelDisabled(startTime);
 
     return (
       <div key={rowId} className="history-row-card">
@@ -349,8 +366,25 @@ export default function MyBookings({ defaultTab = 'history' }) {
             <button
               type="button"
               className="btn btn-outline btn-sm"
-              style={{ borderColor: '#fca5a5', color: '#dc2626' }}
+              disabled={cancelLocked}
+              title={
+                cancelLocked
+                  ? 'Cancellation closes 10 minutes before showtime'
+                  : 'Cancel this booking'
+              }
+              style={
+                cancelLocked
+                  ? {
+                      borderColor: '#e5e7eb',
+                      color: '#9ca3af',
+                      backgroundColor: '#f9fafb',
+                      cursor: 'not-allowed',
+                      opacity: 0.75,
+                    }
+                  : { borderColor: '#fca5a5', color: '#dc2626' }
+              }
               onClick={() => {
+                if (cancelLocked) return;
                 setCancelError('');
                 setBookingToCancel(b);
               }}

@@ -337,7 +337,7 @@ export default function AdminDashboard() {
     format: '2D',
     price: 350,
     tierPrices: {},
-    slotTime: '18:00',
+    slotTime: '12:00',
     queuedSlots: [],
   });
 
@@ -422,7 +422,7 @@ export default function AdminDashboard() {
         const stResults = await Promise.all(
           targetMovies.map((m) =>
             api
-              .get(`/movies/${m.id}/showtimes`)
+              .get(`/movies/${m.id}/showtimes`, { params: { include_past: 'true' } })
               .then((r) => {
                 const list = r.data?.showtimes ?? r.data ?? [];
                 return (Array.isArray(list) ? list : []).map((st) => ({
@@ -1402,7 +1402,7 @@ export default function AdminDashboard() {
       format: '2D',
       price: 350,
       tierPrices: {},
-      slotTime: '18:00',
+      slotTime: '12:00',
       queuedSlots: [],
     });
     setStCitySearchQuery('');
@@ -1449,7 +1449,7 @@ export default function AdminDashboard() {
       format: activeSlot?.format || '2D',
       price: activeSlot ? Number(activeSlot.price || 350) : 350,
       tierPrices: initialTierPrices,
-      slotTime: activeSlot ? getLocalTimeInput(activeSlot.start_time) : '18:00',
+      slotTime: activeSlot ? getLocalTimeInput(activeSlot.start_time) : '12:00',
       queuedSlots: [],
     });
     setStCitySearchQuery(resolvedCityName);
@@ -5058,7 +5058,7 @@ export default function AdminDashboard() {
                             setShowtimeForm((prev) => ({
                               ...prev,
                               date: activeCarouselDateKey,
-                              slotTime: '18:00',
+                              slotTime: '12:00',
                               queuedSlots: [],
                             }));
                           }}
@@ -5224,7 +5224,13 @@ export default function AdminDashboard() {
                   <select
                     required
                     value={showtimeForm.movie_id}
-                    onChange={(e) => setShowtimeForm({ ...showtimeForm, movie_id: e.target.value })}
+                    onChange={(e) =>
+                      setShowtimeForm({
+                        ...showtimeForm,
+                        movie_id: e.target.value,
+                        queuedSlots: [],
+                      })
+                    }
                   >
                     <option value="">Select Movie</option>
                     {movies.map((m) => (
@@ -5280,6 +5286,7 @@ export default function AdminDashboard() {
                               theater_id: '',
                               screen_id: '',
                               tierPrices: {},
+                              queuedSlots: [],
                             }));
                             setStTheaterSearchQuery('');
                             setScreens([]);
@@ -5340,6 +5347,7 @@ export default function AdminDashboard() {
                                       theater_id: '',
                                       screen_id: '',
                                       tierPrices: {},
+                                      queuedSlots: [],
                                     }));
                                     setStCitySearchQuery(c.name);
                                     setStTheaterSearchQuery('');
@@ -5428,6 +5436,7 @@ export default function AdminDashboard() {
                                 theater_id: String(exactTheater.id),
                                 screen_id: '',
                                 tierPrices: {},
+                                queuedSlots: [],
                               }));
                               if (matchedCity?.name || exactTheater.city_name) {
                                 setStCitySearchQuery(matchedCity?.name || exactTheater.city_name);
@@ -5438,6 +5447,7 @@ export default function AdminDashboard() {
                                 theater_id: '',
                                 screen_id: '',
                                 tierPrices: {},
+                                queuedSlots: [],
                               }));
                               setScreens([]);
                             }
@@ -5499,6 +5509,7 @@ export default function AdminDashboard() {
                                       theater_id: String(t.id),
                                       screen_id: '',
                                       tierPrices: {},
+                                      queuedSlots: [],
                                     }));
                                     if (tCity?.name || t.city_name) {
                                       setStCitySearchQuery(tCity?.name || t.city_name);
@@ -5648,6 +5659,7 @@ export default function AdminDashboard() {
                           ...showtimeForm,
                           screen_id: nextScreenId,
                           tierPrices: nextTierPrices,
+                          queuedSlots: [],
                         });
                       }}
                     >
