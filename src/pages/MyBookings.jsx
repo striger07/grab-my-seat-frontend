@@ -122,7 +122,16 @@ export default function MyBookings({ defaultTab = 'history' }) {
       return Number.isNaN(ts) ? 0 : ts;
     };
 
-    upcoming.sort((a, b) => getStartTs(a) - getStartTs(b));
+    upcoming.sort((a, b) => {
+      const aTs = getStartTs(a);
+      const bTs = getStartTs(b);
+      const aNotStarted = aTs > nowTs;
+      const bNotStarted = bTs > nowTs;
+      if (aNotStarted !== bNotStarted) {
+        return aNotStarted ? -1 : 1;
+      }
+      return aTs - bTs;
+    });
     past.sort((a, b) => getStartTs(b) - getStartTs(a));
 
     return { upcomingBookings: upcoming, pastBookings: past };
