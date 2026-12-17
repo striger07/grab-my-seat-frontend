@@ -71,27 +71,6 @@ const STATUS_OPTIONS = ['Active', 'Inactive'];
 
 const CUSTOM_METADATA_STORAGE_KEY = 'gms_custom_movie_metadata_v1';
 const POPULAR_CITIES_STORAGE_KEY = 'gms_popular_city_ids_v1';
-const FEATURED_MOVIE_STORAGE_KEY = 'gms_featured_movie_id_v1';
-
-const loadStoredFeaturedMovieId = () => {
-  try {
-    return localStorage.getItem(FEATURED_MOVIE_STORAGE_KEY) || '';
-  } catch {
-    return '';
-  }
-};
-
-const saveStoredFeaturedMovieId = (movieId) => {
-  try {
-    if (movieId) {
-      localStorage.setItem(FEATURED_MOVIE_STORAGE_KEY, String(movieId));
-    } else {
-      localStorage.removeItem(FEATURED_MOVIE_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage errors
-  }
-};
 
 const loadStoredPopularCityIds = () => {
   try {
@@ -460,16 +439,10 @@ export default function AdminDashboard() {
         ? moviesRes.data?.movies ?? moviesRes.data
         : [];
       const total = Number(moviesRes.data?.total ?? rawMovieList.length);
-      const hasBackendFeatured = rawMovieList.some((m) => Boolean(m.is_featured));
-      const storedFeaturedId = loadStoredFeaturedMovieId();
 
       const hydratedMovies = rawMovieList.map((m) => ({
         ...m,
-        is_featured: hasBackendFeatured
-          ? Boolean(m.is_featured)
-          : storedFeaturedId
-          ? String(m.id) === String(storedFeaturedId)
-          : false,
+        is_featured: Boolean(m.is_featured),
       }));
 
       setMovies(hydratedMovies);
@@ -1509,20 +1482,18 @@ export default function AdminDashboard() {
 
   // --- CRUD Handlers ---
   const handleSetFeaturedMovie = async (movie) => {
-    setMovies((prev) =>
-      prev.map((m) => ({
-        ...m,
-        is_featured: String(m.id) === String(movie.id),
-      }))
-    );
-    saveStoredFeaturedMovieId(movie.id);
-
     try {
       await api.patch(`/movies/${movie.id}/featured`);
+      setMovies((prev) =>
+        prev.map((m) => ({
+          ...m,
+          is_featured: String(m.id) === String(movie.id),
+        }))
+      );
       showToast('success', `"${movie.title}" is now featured on the front page!`);
       fetchMoviesFromBackend();
-    } catch {
-      showToast('success', `"${movie.title}" is now featured on the front page!`);
+    } catch (err) {
+      showToast('error', err.response?.data?.error || 'Failed to update featured movie');
     }
   };
 
@@ -2031,9 +2002,6 @@ export default function AdminDashboard() {
     try {
       if (entity === 'movie') {
         await api.delete(`/movies/${item.id}`);
-        if (String(loadStoredFeaturedMovieId()) === String(item.id)) {
-          saveStoredFeaturedMovieId('');
-        }
         showToast('success', 'Movie has been successfully deleted!');
         fetchCatalog();
       } else if (entity === 'theater') {

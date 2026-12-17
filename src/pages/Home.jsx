@@ -4,8 +4,6 @@ import { Search, Star, Film, Clock, MapPin, Armchair, Ticket } from 'lucide-reac
 import api from '../api/axios';
 import { useCity } from '../context/CityContext';
 
-const FEATURED_MOVIE_STORAGE_KEY = 'gms_featured_movie_id_v1';
-
 export default function Home() {
   const { selectedCity } = useCity();
   const navigate = useNavigate();
@@ -60,16 +58,6 @@ export default function Home() {
     if (filtered.length === 0) return null;
     const backendFeatured = filtered.find((m) => Boolean(m.is_featured));
     if (backendFeatured) return backendFeatured;
-
-    try {
-      const savedId = localStorage.getItem(FEATURED_MOVIE_STORAGE_KEY);
-      if (savedId) {
-        const localFeatured = filtered.find((m) => String(m.id) === String(savedId));
-        if (localFeatured) return localFeatured;
-      }
-    } catch {
-      // Ignore storage errors
-    }
 
     return filtered[0];
   }, [filtered]);
